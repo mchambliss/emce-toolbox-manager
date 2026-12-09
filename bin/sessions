@@ -1,0 +1,174 @@
+#!/bin/bash
+# sessions [--since <hours>]: lists Claude Code and Antigravity sessions, one
+# tab-separated line each after a header, children after their parent.
+# Running sessions only, unless --since adds those active within <hours>.
+# Leaves out sessions in this repo (the manager's own), and test runs in temp
+# folders: ended Claude sessions and idle Antigravity ones. Exits 0 when it read
+# at least one harness, and 1 otherwise.
+
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# Bash writes here-strings to $TMPDIR, which a sandbox may hide. runs/ is ours.
+mkdir -p "$ROOT/runs/.snap/tmp" 2> /dev/null && export TMPDIR="$ROOT/runs/.snap/tmp"
+NL=$'\n'
+# shellcheck source=bin/lib.sh
+. "$ROOT/bin/lib.sh"
+
+fail_line() {
+  printf 'fail %s\n' "$*" >&2
+}
+
+usage() {
+  fail_line 'usage: sessions [--since <hours>]'
+  exit 1
+}
+
+since=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --since)
+      [ "$#" -ge 2 ] || usage
+      since=$2
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+case "$since" in '' | *[!0-9]*) usage ;; esac
+command -v jq > /dev/null 2>&1 || {
+  fail_line 'jq not installed'
+  exit 1
+}
+
+common=$(git --no-optional-locks -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+case "$common" in
+  */.git) SELF=${common%/.git} ;;
+  *) SELF=$ROOT ;;
+esac
+
+cutoff=$(($(date +%s) - since * 3600))
+SNAP="$ROOT/runs/.snap/$$"
+trap 'rm -rf "$SNAP"' EXIT
+mkdir -p "$SNAP" 2> /dev/null
+
+records=""
+read_any=no
+
+# record <harness> <id> <host> <parent> <role> <status> <last> <folder> <title> <log>
+record() {
+  records+=$(jq -nc --arg harness "$1" --arg id "$2" --arg host "$3" --arg parent "$4" \
+    --arg role "$5" --arg status "$6" --arg last "$7" --arg folder "$8" --arg title "$9" \
+    --arg log "${10}" '$ARGS.named')$NL
+}
+
+# claude_subagents <session id> <log>
+claude_subagents() {
+  local f meta id finished status
+  for f in "${2%.jsonl}"/subagents/agent-*.jsonl; do
+    [ -f "$f" ] || continue
+    meta="${f%.jsonl}.meta.json"
+    finished=$(jq -r '.finished // false' "$meta" 2> /dev/null)
+    if [ "$finished" = true ]; then
+      [ "$since" -gt 0 ] && [ "$(mtime_epoch "$f")" -ge "$cutoff" ] || continue
+      status=finished
+    else
+      status=busy
+    fi
+    id=$(basename "$f" .jsonl)
+    record claude "${id#agent-}" - "$1" "$(jq -r '.agentType // "-"' "$meta" 2> /dev/null)" "$status" \
+      "$(mtime_iso "$f")" - "$(jq -r '.description // ""' "$meta" 2> /dev/null)" "$f"
+  done
+}
+
+read_claude() {
+  local live sid cwd name status host log running=" " e f folder title
+  [ -d "$HOME/.claude" ] || return 0
+  read_any=yes
+  live=$(claude_live | jq -r '[.sid, .cwd, .name, .status, .host] | join("\u001f")')
+  while IFS=$'\x1f' read -r sid cwd name status host; do
+    [ -n "$sid" ] || continue
+    log=$(claude_log "$sid")
+    running+="$sid "
+    record claude "$sid" "$host" - - "$status" \
+      "$([ -n "$log" ] && mtime_iso "$log" || printf '%s' -)" "$cwd" "$name" "${log:--}"
+    [ -z "$log" ] || claude_subagents "$sid" "$log"
+  done <<< "$live"
+
+  [ "$since" -gt 0 ] || return 0
+  # Ended sessions: one log per session id, the newest when two folders hold it.
+  for f in "$HOME"/.claude/projects/*/*.jsonl; do
+    [ -f "$f" ] || continue
+    e=$(mtime_epoch "$f")
+    [ "$e" -ge "$cutoff" ] || continue
+    printf '%s\t%s\t%s\n' "$(basename "$f" .jsonl)" "$e" "$f"
+  done | sort -t "$(printf '\t')" -k2,2nr | awk -F '\t' '!seen[$1]++' > "$SNAP/claude-ended"
+  while IFS=$'\t' read -r sid e f; do
+    case "$running" in *" $sid "*) continue ;; esac
+    folder=$(tail -n 40 "$f" | jq -R -r 'fromjson? | .cwd // empty' 2> /dev/null | tail -n 1)
+    title=$(grep -h '"type":"custom-title"' "$f" 2> /dev/null | tail -n 1 | jq -r '.customTitle // empty' 2> /dev/null)
+    record claude "$sid" - - - ended "$(mtime_iso "$f")" "${folder:--}" "$title" "$f"
+  done < "$SNAP/claude-ended"
+}
+
+read_agy() {
+  local rows rc harness id parent role status folder title log times=""
+  rows=$(agy_rows "$SNAP")
+  rc=$?
+  [ "$rc" -eq 0 ] || return 0
+  read_any=yes
+  # A row with no time in its database (the CLI's can stay at the year 0001)
+  # takes its log's time, before parents are found, so an old child can't keep
+  # an old parent listed.
+  while IFS=$'\x1f' read -r id log; do
+    [ -n "$id" ] || continue
+    log=$(agy_log "$log")
+    if [ "$log" = - ]; then
+      times+="$id"$'\t'0$NL
+    else
+      times+="$id"$'\t'"$(mtime_epoch "$log")"$NL
+    fi
+  done <<< "$(printf '%s' "$rows" | jq -r '.[] | select(.lm == null) | [.id, .log] | join("\u001f")')"
+  # Busy rows, rows changed within the window, and their parents. Last activity
+  # comes from the log.
+  rows=$(printf '%s' "$rows" | jq -r --argjson since "$since" --argjson cutoff "$cutoff" --arg times "$times" '
+    ($times | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1] | tonumber)}) | from_entries) as $t
+    | map(if .lm == null then .lm = ($t[.id] // 0) else . end)
+    | . as $all
+    | (map(select(.status == "busy" or ($since > 0 and .lm >= $cutoff))) | map(.id)) as $hit
+    | ($all | map(select(.parent != "-" and (.id as $i | $hit | index($i)))) | map(.parent)) as $up
+    | $all[] | select(.id as $i | ($hit + $up) | index($i))
+    | [.harness, .id, .parent, .role, .status, .folder, .title, .log] | join("\u001f")')
+  [ -n "$rows" ] || return 0
+  while IFS=$'\x1f' read -r harness id parent role status folder title log; do
+    log=$(agy_log "$log")
+    if [ "$log" = - ]; then
+      record "$harness" "$id" - "$parent" "$role" "$status" - "$folder" "$title" -
+    else
+      record "$harness" "$id" - "$parent" "$role" "$status" "$(mtime_iso "$log")" "$folder" "$title" "$log"
+    fi
+  done <<< "$rows"
+}
+
+read_claude
+read_agy
+
+if [ "$read_any" != yes ]; then
+  fail_line 'no harness could be read: ~/.claude or ~/.gemini/antigravity*'
+  exit 1
+fi
+
+printf '%s' "$records" | jq -s -r --arg self "$SELF" '
+  def clean: tostring | gsub("[\t\n\r]"; " ");
+  def mine: .folder == $self or (.folder | startswith($self + "/"));
+  def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/")) and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
+  (map(select(mine or scratch) | .id)) as $out
+  | map(select((mine or scratch | not) and ((.parent as $p | $out | index($p)) | not))) as $rows
+  | ($rows | map(.id)) as $ids
+  | def tree($p): ($rows | map(select(.parent == $p)) | sort_by(.last) | reverse)[] | ., tree(.id);
+  "harness\tid\thost id\tparent id\trole\tstatus\tlast activity\tfolder\ttitle\tlog",
+  (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
+    | ., tree(.id))
+  | if type == "string" then . else
+      [.harness, .id, .host, .parent, .role, .status, .last, .folder, .title, .log] | map(clean) | join("\t")
+    end'
