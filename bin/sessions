@@ -1,11 +1,13 @@
 #!/bin/bash
 # sessions [--since <hours>]: lists Claude Code and Antigravity sessions, one
-# tab-separated line each after a header, children after their parent.
-# Running sessions only, unless --since adds those active within <hours>.
-# Leaves out sessions in this repo (the manager's own), and test runs in temp
-# folders: ended Claude sessions and idle Antigravity ones. Prints "warn" lines
-# on stderr when this session is missing from its own harness's list. Exits 0
-# when it read at least one harness, and 1 otherwise.
+# tab-separated line each after a header. Children, such as subagents and
+# streams, are counted on their top session's line, not listed. Running
+# sessions only, unless --since adds those active within <hours>. Leaves out
+# sessions in this repo (the manager's own), and test runs in temp folders, or
+# in hidden ones made by mktemp such as ~/.name.AbC123: ended Claude sessions
+# and idle Antigravity ones. Prints "warn" lines on stderr when this session is
+# missing from its own harness's list. Exits 0 when it read at least one
+# harness, and 1 otherwise.
 
 set -u
 
@@ -175,14 +177,16 @@ fi
 printf '%s' "$records" | jq -s -r --arg self "$SELF" '
   def clean: tostring | gsub("[\t\n\r]"; " ");
   def mine: .folder == $self or (.folder | startswith($self + "/"));
-  def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/")) and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
+  def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/") or test("/\\.[^/]+\\.[A-Za-z0-9]{6}(/|$)"))
+    and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
   (map(select(mine or scratch) | .id)) as $out
   | map(select((mine or scratch | not) and ((.parent as $p | $out | index($p)) | not))) as $rows
   | ($rows | map(.id)) as $ids
-  | def tree($p): ($rows | map(select(.parent == $p)) | sort_by(.last) | reverse)[] | ., tree(.id);
-  "harness\tid\tparent id\trole\tstatus\tlast activity\tfolder\ttitle\tlog",
+  | def below($p): ($rows | map(select(.parent == $p)))[] | ., below(.id);
+  "harness\tid\trole\tstatus\tchildren\tlast activity\tfolder\ttitle\tlog",
   (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
-    | ., tree(.id))
-  | if type == "string" then . else
-      [.harness, .id, .parent, .role, .status, .last, .folder, .title, .log] | map(clean) | join("\t")
-    end'
+    | [below(.id)] as $kids
+    | ($kids | map(select(.status == "busy")) | length) as $busy
+    | [.harness, .id, .role, .status, "\($kids | length)\(if $busy > 0 then ", \($busy) busy" else "" end)",
+       .last, .folder, .title, .log]
+    | map(clean) | join("\t"))'

@@ -58,15 +58,20 @@ A run folder whose `notes.md` has no `Ended:` line can be resumed, unless its
 one can be resumed, offer it first.
 
 Otherwise run `<repo>/bin/sessions --since 24`. It prints tab-separated rows:
-harness, id, parent id, role, status, last activity, folder, title, log.
-Children follow their parent. A `warn` line means a harness's format may have
-changed, so the list may be short: tell the owner. Show a menu with one entry per
-build:
+harness, id, role, status, children, last activity, folder, title, log.
 
-- the lead session, its children counted, and any other session in the same
-  project folder or its worktrees, such as a stream or an outside reviewer;
-- for each: project, harness, title, status (`busy`, `idle`, `waiting` or `ended`)
-  and last activity;
+- Harness: `claude`, `agy` (Antigravity's desktop app) or `agy-cli` (its CLI).
+- Status: `busy`, `idle`, `waiting` (Claude, blocked on the owner), `ended`
+  (Claude) or `killed` (Antigravity).
+- Children: how many subagents and streams the session started, and how many are
+  busy.
+
+A `warn` line means a harness's format may have changed, so the list may be short:
+tell the owner. Show a menu with one entry per build:
+
+- the lead session, its children, and any other session in the same project
+  folder or its worktrees, such as a stream or an outside reviewer;
+- for each: project, harness, title, status and last activity;
 - running builds first.
 
 Wait for the owner's choice. They may pick several builds.
