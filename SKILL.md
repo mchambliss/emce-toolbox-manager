@@ -53,17 +53,20 @@ or run its scripts. Read its files only as source.
 
 ## 1. Start or resume
 
-A run folder whose `notes.md` has no `Ended:` line can be resumed. If there is one,
-offer it first.
+A run folder whose `notes.md` has no `Ended:` line can be resumed, unless its
+`watch.lock/pid` names a live process: another manager session has that run. If
+one can be resumed, offer it first.
 
 Otherwise run `<repo>/bin/sessions --since 24`. It prints tab-separated rows:
-harness, id, host id, parent id, role, status, last activity, folder, title, log.
-Children follow their parent. Show a menu with one entry per build:
+harness, id, parent id, role, status, last activity, folder, title, log.
+Children follow their parent. A `warn` line means a harness's format may have
+changed, so the list may be short: tell the owner. Show a menu with one entry per
+build:
 
 - the lead session, its children counted, and any other session in the same
   project folder or its worktrees, such as a stream or an outside reviewer;
-- for each: project, harness, title, status (`busy`, `idle` or `ended`) and last
-  activity;
+- for each: project, harness, title, status (`busy`, `idle`, `waiting` or `ended`)
+  and last activity;
 - running builds first.
 
 Wait for the owner's choice. They may pick several builds.
@@ -83,17 +86,22 @@ Findings:
 Agreed:
 ```
 
-Targets: `claude:<session id>` or `agy:<conversation id>` for each lead, and
-`tree:<main checkout>` for each project. The main checkout is the first path
-`git --no-optional-locks -C <folder> worktree list` prints.
+Targets: `claude:<session id>` or `agy:<conversation id>` for each lead and each
+other session the menu showed for the build, and `tree:<main checkout>` for each
+project. Children are watched with their parent. The main checkout is the first
+path `git --no-optional-locks -C <folder> worktree list` prints.
 
 ## 3. Learn the plugin
 
 For each build, find the plugin root its lead loaded:
 
-- **Claude Code:** `grep -o 'plugins/cache/emce-toolbox/emce-toolbox/[0-9.]*' <log> | head -1`.
+- **Claude Code:** `grep -o 'plugins/cache/[^/]*/emce-toolbox/[0-9.]*' <log> | head -1`.
   The version is in the path. An update can remove that folder while the build
-  runs. If it's gone, say so, and read the plugin repo instead.
+  runs. If it's gone, say so, and read the plugin repo at the last commit whose
+  `.claude-plugin/plugin.json` has that version. Say it's the nearest copy, not
+  the exact one. `plugins/installed_plugins.json` in the same folder records the
+  installed version's `gitCommitSha`: when that version is the loaded one, the
+  repo's commits after it are changes the build doesn't run.
 - **Antigravity:** the line `emce-toolbox plugin root: <path>` in step 0 or 1 of
   the log. The folder has no version, and an update replaces it in place. Its
   update time is the newest line of
@@ -119,11 +127,18 @@ Start one watch in the background:
 <repo>/bin/watch --run <run folder> <target>...
 ```
 
-It ends when something happens, or after 30 minutes. It prints events, one per
-line (`<kind>	<target>	<detail>`), then new ledger lines, new commits, and a
-digest of each log that grew. It saves the full report in `wakes.md`, and keeps its
-own state, so later watches need only `--run`. Sessions that join a build, such as
+It ends at once on a milestone-class event: first sight of a target (`new`), a
+`Finished:` ledger line (`finished`), a `checkpoint`, a worktree `gone`, a session
+`waiting` on the owner, a lead that `ended`, or an Antigravity lead that stopped.
+It gathers other events for up to 10 minutes and reports them together. With
+nothing new, it prints `timeout` after 30 minutes. It prints events, one per line
+(`<kind>	<target>	<detail>`), then new ledger lines, new commits, and a digest of
+each log that changed. It saves the full report in `wakes.md`, and keeps its own
+state, so later watches need only `--run`. Sessions that join a build, such as
 outside reviewers and Claude streams, are watched from then on.
+
+A batch can hide a short wait: a lead that asked the owner and got an answer
+within it shows no status change. The digest's `owner` lines still show it.
 
 - **The first report** covers everything so far, and can run long. Read its events
   and the lead's digest, then search `wakes.md` for `failed`, `plugin`,
@@ -139,7 +154,15 @@ outside reviewers and Claude streams, are watched from then on.
 - **`timeout`:** start the watch again.
 - **No report and no `timeout`:** the harness or a signal stopped it. Start it again,
   unless you stopped it yourself to end the run.
-- **`fail already watching`:** a watch for this run is running. Don't start another.
+- **`fail already watching`:** the line names the process that holds the run. If
+  you didn't start it, another session may own the run: tell the owner, and stop
+  that process only on their word.
+- **`fail agy`, `warn claude` or `fail tree:` lines:** a harness or a project
+  couldn't be read on that poll, and its targets kept their last state. Note it.
+  If it repeats on every wake, tell the owner.
+- **`warn` lines in a digest:** the log's format may have changed, so its sections
+  may be empty for the wrong reason. Check the raw log at a position the digest
+  names, and tell the owner at the next milestone.
 
 To look closer, run `<repo>/bin/digest <log> --from <position>`, and open raw log
 entries only at the positions it names. Don't write your own parsers for the logs.
@@ -173,10 +196,14 @@ Speak unprompted only at a milestone:
 - a `Finished:` ledger line;
 - a spec handed over for approval;
 - a wave paused, with a checkpoint written;
-- a watched lead that ended, or waits for the owner. A lead may be waiting when
-  Claude shows `idle`, or Antigravity shows idle. It is waiting only when the
-  digest's `last` line asks the owner something. A Claude lead also shows `idle`
-  while only a background command runs.
+- a watched lead that ended, or waits for the owner. A Claude lead that shows
+  `waiting` is blocked on the owner. A lead may also be waiting when Claude shows
+  `idle`, or Antigravity shows idle, but only when the digest's `last` line asks
+  the owner something. A Claude lead also shows `idle` while only a background
+  command runs.
+
+First run `<repo>/bin/keep --run <run folder>`. It copies the watched logs into
+`evidence/logs/`, because Claude Code deletes transcripts after 30 days by default.
 
 Lead with how the plugin is doing in this build. Then the findings, costliest
 first: what happened, the evidence, what it cost, its cause, and how sure you are.
@@ -185,7 +212,7 @@ Mark them `raised`.
 ## 7. Answer
 
 When the owner asks, answer at once from `notes.md`, `wakes.md`, `evidence/` and the
-logs. A question never starts a second watch. For "why is the code getting worse?",
+logs. A log the harness has deleted may still be in `evidence/logs/`, gzipped. A question never starts a second watch. For "why is the code getting worse?",
 compare review findings, rulings, reverts and failures across waves or builds, and
 show the trend with evidence.
 
@@ -236,4 +263,5 @@ Repos:
 ## 10. End
 
 On the owner's word, stop the watch with `kill <pid>`, using the process id in
-`<run folder>/watch.lock/pid`. Then add `Ended: <date>` to `notes.md`.
+`<run folder>/watch.lock/pid`. Run `<repo>/bin/keep --run <run folder>`. Then add
+`Ended: <date>` to `notes.md`.

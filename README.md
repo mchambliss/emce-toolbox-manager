@@ -29,8 +29,8 @@ answer in `local.md`, which git ignores.
 | Harness | Needs |
 |---|---|
 | Claude Code | Auto mode, or approve its first reads of `~/.gemini` and your projects |
-| Antigravity CLI | Nothing more, unless its terminal sandbox is on: `--sandbox`, `--mode=auto`, `enableTerminalSandbox` or `"agentMode": "auto"` |
-| Antigravity desktop app, or a sandboxed CLI | Read access to the folders below. The sandbox is on by default in the desktop app, and hides any path it doesn't mount |
+| Antigravity desktop app, or the CLI in `auto` mode | Read access to the folders below. Both run commands in a terminal sandbox that hides any path it doesn't mount. `auto` is the CLI's default mode since 1.5.7 |
+| Antigravity CLI in another mode | Nothing more, unless `--sandbox` or `enableTerminalSandbox` turns its sandbox on |
 
 Open this folder as the workspace. The sandbox hides other folders unless a
 `read_file(<absolute path>)` rule mounts them. `<home>` below is the absolute path of
@@ -50,7 +50,10 @@ Add the last rule once for each folder that holds a project you watch.
   asks to read one of these folders, edit the path in the prompt card to the whole
   folder before you allow it. This setup is not yet checked in the desktop app.
 
-All of it needs `bash`, `git`, `jq` and `sqlite3`.
+All of it needs `bash`, `git`, `jq` and `sqlite3`. When the `claude` command is on
+your PATH, it lists Claude Code sessions with `claude agents --json`. Otherwise it
+reads Claude Code's session files. If you set `CLAUDE_CONFIG_DIR`, it reads that
+folder instead of `~/.claude`, so mount that folder in the rules above.
 
 ## Files
 
@@ -60,7 +63,8 @@ All of it needs `bash`, `git`, `jq` and `sqlite3`.
 | `bin/sessions` | Lists sessions in both harnesses |
 | `bin/watch` | Waits for events in a build, then reports what's new |
 | `bin/digest` | Summarizes one session's log |
-| `bin/lib.sh` | Code that `bin/sessions` and `bin/watch` share |
+| `bin/keep` | Copies a run's logs into the run folder, before the harness deletes them |
+| `bin/lib.sh` | Code the scripts share |
 | `local.md` | Your clones of the plugin's repos. Git ignores it |
 | `runs/` | Notes, one folder per run, and `history.md` across runs. Git ignores it |
 
