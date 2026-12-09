@@ -44,6 +44,9 @@ or run its scripts. Read its files only as source.
 | Run a command in the background | the Bash tool with `run_in_background` | `run_command` with `WaitMsBeforeAsync: 500` |
 | Be told it ended | a task notification | a task-finished message |
 
+On Antigravity, start a new run's first watch with `WaitMsBeforeAsync: 10000`. It
+reports within seconds, so its report comes back in the same call.
+
 ## Write for the owner
 
 - Lead with the outcome or the decision.
@@ -93,7 +96,7 @@ Agreed:
 
 Targets: `claude:<session id>` or `agy:<conversation id>` for each lead and each
 other session the menu showed for the build, and `tree:<main checkout>` for each
-project. Children are watched with their parent. The main checkout is the first
+project. `agy` and `agy-cli` sessions both take `agy:`. Children are watched with their parent. The main checkout is the first
 path `git --no-optional-locks -C <folder> worktree list` prints.
 
 ## 3. Learn the plugin
@@ -145,6 +148,9 @@ outside reviewers and Claude streams, are watched from then on.
 A batch can hide a short wait: a lead that asked the owner and got an answer
 within it shows no status change. The digest's `owner` lines still show it.
 
+- **The printed report** stops at 120 lines or 10 KB, with the leads' digests
+  before their children's. Its last line then says how many lines more are in
+  `wakes.md`.
 - **The first report** covers everything so far, and can run long. Read its events
   and the lead's digest, then search `wakes.md` for `failed`, `plugin`,
   `compactions` and `gaps`, rather than reading it all. Tell the owner in one line
@@ -170,7 +176,9 @@ within it shows no status change. The digest's `owner` lines still show it.
   names, and tell the owner at the next milestone.
 
 To look closer, run `<repo>/bin/digest <log> --from <position>`, and open raw log
-entries only at the positions it names. Don't write your own parsers for the logs.
+entries only at the positions it names. Add `--to <position>` to stop at a point,
+such as the end of a wave, and `--all` to lift its caps of 25 items a section and
+150 lines. Don't write your own parsers for the logs.
 
 ## 5. Judge
 

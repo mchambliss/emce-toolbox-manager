@@ -1,12 +1,14 @@
 #!/bin/bash
-# digest <log> [--from <position>]: summarizes a Claude Code or Antigravity
-# session log after <position> complete lines. Prints at most 150 lines, then
-# "… <n> more", and always ends with position=<n>. A "warn" line near the top
-# means the log's format may have changed.
+# digest <log> [--from <position>] [--to <position>] [--all]: summarizes a
+# Claude Code or Antigravity session log's complete lines after --from, up to
+# --to or the end. Prints at most 25 items a section and 150 lines, each cut
+# marked "… <n> more", unless --all. Always ends with position=<last line read>.
+# A "warn" line near the top means the log's format may have changed.
 
 set -u
 
 LIMIT=150
+CAP=25
 # Tool calls in the lines before <position> are read only to pair them with
 # results after it. A Claude result can come over 1000 lines after its call.
 LOOKBACK=2000
@@ -21,7 +23,7 @@ fail() {
 }
 
 usage() {
-  fail 'usage: digest <log> [--from <position>]'
+  fail 'usage: digest <log> [--from <position>] [--to <position>] [--all]'
 }
 
 # A quoted string, not a here-document: bash 3.2 writes those to $TMPDIR, which
@@ -37,8 +39,8 @@ def counts: group_by(.) | map({k: .[0], c: length}) | sort_by(-.c) | map("\(.k) 
 def section($title; $items):
   if ($items | length) == 0 then empty
   else "\($title) (\($items | length))",
-    ($items[0:25][] | "  " + .),
-    (if ($items | length) > 25 then "  … \(($items | length) - 25) more" else empty end)
+    ((if $cap > 0 then $items[0:$cap] else $items end)[] | "  " + .),
+    (if $cap > 0 and ($items | length) > $cap then "  … \(($items | length) - $cap) more" else empty end)
   end;
 def byn: sort_by(.n) | map("[\(.n)] \(.s)");
 def scripts: "(^|[;&|(]\\s*|/bin/|bash \"?)(" + $names + ")\"?([\\s;&|)]|$)";
@@ -231,7 +233,7 @@ def agy($all):
 log=${1:-}
 [ -n "$log" ] || usage
 shift
-from=0
+from=0 to="" all=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --from)
@@ -239,22 +241,36 @@ while [ "$#" -gt 0 ]; do
       from=$2
       shift 2
       ;;
+    --to)
+      [ "$#" -ge 2 ] || usage
+      to=$2
+      shift 2
+      ;;
+    --all)
+      all=yes
+      shift
+      ;;
     *) usage ;;
   esac
 done
 case "$from" in '' | *[!0-9]*) usage ;; esac
+case "$to" in *[!0-9]*) usage ;; esac
+[ -z "$to" ] || [ "$to" -ge "$from" ] || fail '--to must not be before --from'
 [ -f "$log" ] && [ -r "$log" ] || fail "cannot read $log"
 command -v jq > /dev/null 2>&1 || fail 'jq not installed'
+[ "$all" = no ] || { LIMIT=0; CAP=0; }
 
 # wc counts newlines, so a half-written last line is left for the next call.
 total=$(wc -l < "$log" | tr -d ' ')
+end=$total
+[ -z "$to" ] || [ "$to" -ge "$total" ] || end=$to
 note=""
 if [ "$from" -gt "$total" ]; then
   note="the log is shorter than position $from: read from the start"
   from=0
 fi
-if [ "$from" -eq "$total" ]; then
-  printf 'log %s\nno new entries\nposition=%s\n' "$log" "$total"
+if [ "$from" -eq "$end" ]; then
+  printf 'log %s\nno new entries\nposition=%s\n' "$log" "$end"
   exit 0
 fi
 
@@ -267,13 +283,17 @@ ctx=$(calls_before | wc -l | tr -d ' ')
 
 out=$( {
   calls_before
-  tail -n +"$((from + 1))" "$log" | head -n "$((total - from))"
-} | jq -R -n -r --argjson from "$from" --argjson to "$total" --argjson ctx "$ctx" \
+  tail -n +"$((from + 1))" "$log" | head -n "$((end - from))"
+} | jq -R -n -r --argjson from "$from" --argjson to "$end" --argjson ctx "$ctx" --argjson cap "$CAP" \
   --argjson lookback "$LOOKBACK" --arg log "$log" --arg names "$(plugin_scripts)" "$PROG") \
   || fail "cannot read entries of $log"
 
 count=$(printf '%s\n' "$out" | wc -l | tr -d ' ')
 [ -z "$note" ] || printf '%s\n' "$note"
-printf '%s\n' "$out" | head -n "$LIMIT"
-[ "$count" -le "$LIMIT" ] || printf '… %s more\n' "$((count - LIMIT))"
-printf 'position=%s\n' "$total"
+if [ "$LIMIT" -gt 0 ] && [ "$count" -gt "$LIMIT" ]; then
+  printf '%s\n' "$out" | head -n "$LIMIT"
+  printf '… %s more\n' "$((count - LIMIT))"
+else
+  printf '%s\n' "$out"
+fi
+printf 'position=%s\n' "$end"

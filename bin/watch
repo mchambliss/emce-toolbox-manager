@@ -1,10 +1,11 @@
 #!/bin/bash
 # watch --run <run folder> [--batch <minutes>] [--timeout <minutes>] [<target>...]:
 # waits for events in what a run watches, then reports what's new and exits.
-# Targets are claude:<session>, agy:<conversation> and tree:<main checkout>; the
-# ones passed are the run's leads and projects. Its state, kept in
-# <run>/watch.state, holds the targets and the sessions that joined, so nothing
-# is missed between watches. Polls every 60 seconds.
+# Targets are claude:<session>, agy:<conversation> (agy-cli:<conversation> is
+# the same) and tree:<main checkout>; the ones passed are the run's leads and
+# projects. Its state, kept in <run>/watch.state, holds the targets and the
+# sessions that joined, so nothing is missed between watches. Polls every 60
+# seconds. Prints at most 120 lines or 10 KB of the report; wakes.md gets all.
 #
 # It exits at once on a milestone-class event: first sight of a target, a
 # Finished: ledger line, a checkpoint, a worktree gone, a session waiting on the
@@ -17,7 +18,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 NL=$'\n'
 POLL=60
-REPORT_LIMIT=300
+# Antigravity cuts a long command result in the middle.
+REPORT_LINES=120
+REPORT_BYTES=10000
 # shellcheck source=bin/lib.sh
 . "$ROOT/bin/lib.sh"
 
@@ -50,6 +53,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     claude:?* | agy:?* | tree:/*)
       args+="$1$NL"
+      shift
+      ;;
+    agy-cli:?*)
+      args+="agy:${1#agy-cli:}$NL"
       shift
       ;;
     *) usage ;;
@@ -247,6 +254,9 @@ snapshot() {
        + [$trees[0][] | .worktrees[] | .ids[]])
     | unique - $known - $descendants | .[]')
   targets=$(printf '%s\n%s\n' "$targets" "$joined" | grep -v '^$' | awk '!seen[$0]++')
+  # A session that joined on an earlier poll is a known target now, but it
+  # still joined during this watch, not before it.
+  joined_all=$(printf '%s\n%s\n' "$joined_all" "$joined" | grep -v '^$' | awk '!seen[$0]++')
   : > "$SNAP/sessions"
   while IFS= read -r t; do
     entry=""
@@ -265,7 +275,7 @@ snapshot() {
       || entry=$(jq -c --arg k "$t" '.targets[$k] // empty' "$SNAP/old.json")
     [ -z "$entry" ] || printf '%s' "$entry" | jq -c --arg k "$t" '{($k): .}' >> "$SNAP/sessions"
   done <<< "$targets"
-  jq -sc --slurpfile trees "$SNAP/trees.json" --arg joined "$joined" \
+  jq -sc --slurpfile trees "$SNAP/trees.json" --arg joined "$joined_all" \
     '{targets: ((add // {}) + $trees[0]), joined: ($joined | split("\n") | map(select(length > 0)))}' \
     "$SNAP/sessions" > "$SNAP/new.json"
 }
@@ -378,11 +388,14 @@ report() {
   fi
 
   # A log shorter than its saved position was replaced: digest reads it again.
+  # Sessions come before their children, so a printed report that stops early
+  # still shows the leads.
   out=$(jq -nr --slurpfile new "$SNAP/new.json" --slurpfile pos "$SNAP/pos.json" '
     $pos[0] as $pos
-    | $new[0].targets | to_entries[] | select(.value.kind != "tree") | .key as $k
-    | ([$k, .value.log, .value.lines]),
-      (.value.children | to_entries[] | ["\($k)/\(.key)", .value.log, .value.lines])
+    | [$new[0].targets | to_entries[] | select(.value.kind != "tree") | .key as $k
+        | ([$k, .value.log, .value.lines]),
+          (.value.children | to_entries[] | ["\($k)/\(.key)", .value.log, .value.lines])]
+    | (map(select(.[0] | contains("/") | not)) + map(select(.[0] | contains("/"))))[]
     | select(.[1] != "-" and .[2] > 0 and .[2] != ($pos[.[0]] // 0))
     | [.[0], .[1], ($pos[.[0]] // 0)] | map(tostring) | join("\u001f")')
   while IFS=$'\x1f' read -r key log p; do
@@ -399,7 +412,7 @@ report() {
 
 # finish <events>: prints the report, saves the state, and exits.
 finish() {
-  local total
+  local total shown
   report "$1" > "$SNAP/report"
   # The targets list comes from memory: a target whose snapshot failed stays in it.
   jq -n --slurpfile new "$SNAP/new.json" --slurpfile pos "$SNAP/pos.json" --arg targets "$targets" \
@@ -409,14 +422,18 @@ finish() {
     && mv "$STATE.tmp" "$STATE"
   cat "$SNAP/report" >> "$run/wakes.md"
   total=$(wc -l < "$SNAP/report" | tr -d ' ')
-  head -n "$REPORT_LIMIT" "$SNAP/report"
-  [ "$total" -le "$REPORT_LIMIT" ] || printf '… %s more lines in %s\n' "$((total - REPORT_LIMIT))" "$run/wakes.md"
+  LC_ALL=C awk -v lines="$REPORT_LINES" -v bytes="$REPORT_BYTES" \
+    '{ size += length($0) + 1; if (NR > lines || size > bytes) exit; print }' "$SNAP/report" > "$SNAP/shown"
+  shown=$(wc -l < "$SNAP/shown" | tr -d ' ')
+  cat "$SNAP/shown"
+  [ "$shown" -ge "$total" ] || printf '… %s of %s lines more in %s\n' "$((total - shown))" "$total" "$run/wakes.md"
   exit 0
 }
 
 # Events are measured against the state at start, so a batch reports their sum.
 start=$(date +%s)
 first=""
+joined_all=""
 while :; do
   snapshot
   evs=$(events)
