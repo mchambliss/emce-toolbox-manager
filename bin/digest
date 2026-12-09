@@ -1,14 +1,19 @@
 #!/bin/bash
 # digest <log> [--from <position>]: summarizes a Claude Code or Antigravity
 # session log after <position> complete lines. Prints at most 150 lines, then
-# "… <n> more", and always ends with position=<n>.
+# "… <n> more", and always ends with position=<n>. A "warn" line near the top
+# means the log's format may have changed.
 
 set -u
 
 LIMIT=150
-# Bash writes here-documents to $TMPDIR, which a sandbox may hide. runs/ is ours.
+# Tool calls in the lines before <position> are read only to pair them with
+# results after it. A Claude result can come over 1000 lines after its call.
+LOOKBACK=2000
+CALLS='"type":"(tool_use|PLANNER_RESPONSE|GENERIC)"'
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-mkdir -p "$ROOT/runs/.snap/tmp" 2> /dev/null && export TMPDIR="$ROOT/runs/.snap/tmp"
+# shellcheck source=bin/lib.sh
+. "$ROOT/bin/lib.sh"
 
 fail() {
   printf 'fail %s\n' "$*" >&2
@@ -19,7 +24,10 @@ usage() {
   fail 'usage: digest <log> [--from <position>]'
 }
 
-read -r -d '' PROG << 'JQ'
+# A quoted string, not a here-document: bash 3.2 writes those to $TMPDIR, which
+# a sandbox may hide.
+# shellcheck disable=SC2016
+PROG='
 def oneline: tostring | gsub("[\\r\\n\\t]+"; " ") | gsub("  +"; " ");
 def head200: oneline | if length > 200 then .[0:200] + "…" else . end;
 def tail200: oneline | if length > 200 then "…" + .[length - 200:] else . end;
@@ -33,7 +41,7 @@ def section($title; $items):
     (if ($items | length) > 25 then "  … \(($items | length) - 25) more" else empty end)
   end;
 def byn: sort_by(.n) | map("[\(.n)] \(.s)");
-def scripts: "(^|[;&|(]\\s*|/bin/|bash \"?)(build-status|review-prep|review-check|agy-review|claude-review|codex-review)\"?([\\s;&|)]|$)";
+def scripts: "(^|[;&|(]\\s*|/bin/|bash \"?)(" + $names + ")\"?([\\s;&|)]|$)";
 def script_name: [match(scripts).captures[1].string][0] // "script";
 def script_result: [gsub("\r"; "") | splits("\n") | select(test("^(ok( |$)|fail |prompt=|range=)"))] | join("; ") | head200;
 def plugin_path: test("/emce-toolbox/");
@@ -45,14 +53,16 @@ def gaps($rows):
       | {n: $ts[$i].n, s: "\((($ts[$i].t - $ts[$i - 1].t) / 60) | floor)m gap before \($ts[$i].t | iso)"}]
   | byn;
 
-def claude($rows):
-  ($rows | map(select(.e.type == "assistant"))) as $asst
+def claude($all):
+  ($all | map(select(.ctx | not))) as $rows
+  | ($rows | map(select(.e.type == "assistant"))) as $asst
   | ($rows | map(select(.e.type == "user"))) as $users
   | ([$asst[] | .e.message | select(type == "object")] | unique_by(.id)) as $msgs
-  | ([$asst[] | .n as $n | (.e.message.content // [])[]?
+  | ([$all[] | select(.e.type == "assistant") | .n as $n | .ctx as $c | (.e.message.content // [])[]?
       | select(type == "object" and .type == "tool_use")
-      | {n: $n, id, name, input: (.input // {})}] | unique_by(.id) | sort_by(.n)) as $uses
-  | (reduce $uses[] as $u ({}; .[$u.id] = $u)) as $use
+      | {n: $n, ctx: $c, id, name, input: (.input // {})}] | unique_by(.id) | sort_by(.n)) as $calls
+  | (reduce $calls[] as $u ({}; .[$u.id] = $u)) as $use
+  | ($calls | map(select(.ctx | not))) as $uses
   | ([$users[] | .n as $n | (.e.message.content | arrays)[]?
       | select(type == "object" and .type == "tool_result")
       | {n: $n, id: .tool_use_id, err: (.is_error == true),
@@ -63,6 +73,10 @@ def claude($rows):
     def is_note: kind == "task-notification" or ((.e.message.content | type) == "string" and (.e.message.content | startswith("<task-notification>")));
     def is_owner: kind == "human" or (.e.origin == null and .e.isMeta != true and .e.isCompactSummary != true and (.e.message.content | text_of | length > 0) and ((.e.message.content | text_of | startswith("<")) | not) and ([.e.message.content | arrays | .[] | select(.type? == "tool_result")] | length == 0));
   {
+    turn: "assistant",
+    turns: ($asst | length),
+    unknown: "",
+    orphans: ([$results[] | select($use[.id] == null)] | length),
     times: [$rows[] | .e.timestamp | epoch | select(. != null)],
     last: ([$asst[] | .n as $n | (.e.message.content // [])[]? | select(type == "object" and .type == "text" and ((.text // "") | length > 0)) | {n: $n, t: .text}] | last),
     models: [$msgs[] | .model // empty | select(. != "<synthetic>")],
@@ -74,6 +88,7 @@ def claude($rows):
     },
     tools: [$uses[] | .name],
     failed: ([$results[] | select(.err) | {n, s: "\($use[.id].name // "tool"): \(.text | head200)"}] | byn),
+    errors: [],
     background: ([$users[] | select(is_note) | (.e.message.content | text_of) as $c
       | {n, s: "\(($c | (capture("<status>(?<s>[^<]*)</status>").s // "?"))): \(($c | (capture("<summary>(?<s>[^<]*)</summary>").s // $c)) | head200)"}] | byn),
     compactions: ([$rows[] | select(.e.type == "system" and .e.subtype == "compact_boundary")
@@ -81,9 +96,13 @@ def claude($rows):
     plugin: ([
       ($uses[] | select(.name == "Skill") | {n, s: "skill \(.input.skill // "?")"}),
       ($uses[] | select(.name == "Read" and ((.input.file_path // "") | plugin_path)) | {n, s: "read \(.input.file_path | plugin_rel)"}),
-      ($uses[] | select(.name == "Bash" and ((.input.command // "") | test(scripts)))
-        | ($result[.id].text // "") as $r
-        | {n, s: "ran \(.input.command | script_name)\(if ($r | test("running in background")) then " (background)" elif ($r | script_result | length) > 0 then ": " + ($r | script_result) else "" end)"})
+      # A call read before the window is listed again where its result lands.
+      ($calls[] | select(.name == "Bash" and ((.input.command // "") | test(scripts)))
+        | ($result[.id] // null) as $r
+        | select((.ctx | not) or $r != null)
+        | ($r.text // "") as $t
+        | {n: (if .ctx then $r.n else .n end),
+           s: "ran \(.input.command | script_name)\(if ($t | test("running in background")) then " (background)" elif ($t | script_result | length) > 0 then ": " + ($t | script_result) else "" end)"})
     ] | byn),
     messages: ([
       ($users[] | select(kind == "peer") | {n, s: "from \(.e.origin.from // "?"): \(.e.message.content | text_of | sub("^[^\\n]*\\n"; "") | sub("<agent-message[^>]*>"; "") | sub("^[\\s\\S]*The report follows:"; "") | head200)"}),
@@ -95,17 +114,33 @@ def claude($rows):
     gaps: gaps([$rows[] | {n, t: (.e.timestamp | epoch)}])
   };
 
-def agy($rows):
-  ($rows | map(select(.e.step_index != null))) as $steps
+def agy($all):
+  ($all | map(select(.e.step_index != null))) as $every
+  | ($every | map(select(.ctx | not))) as $steps
   | ($steps | map(select(.e.type == "PLANNER_RESPONSE"))) as $plans
-  | (reduce $steps[] as $s ({q: [], m: {}};
-      if $s.e.type == "PLANNER_RESPONSE" then .q += [($s.e.tool_calls // [])[] | {n: $s.n, name, args: (.args // {})}]
-      elif $s.e.type == "GENERIC" and (.q | length) > 0 then .m[$s.n | tostring] = .q[0] | .q = .q[1:]
-      else . end) | .m) as $call
+  # Steps carry no call id. Each GENERIC step is the result of the next call
+  # of the last planner response, so a call that got no result is dropped there.
+  | (reduce $every[] as $s ({q: [], m: {}, orphans: 0};
+      if $s.e.type == "PLANNER_RESPONSE" then .q = [($s.e.tool_calls // [])[] | {name, args: (.args // {})}]
+      elif $s.e.type == "GENERIC" then
+        if (.q | length) > 0 then .m[$s.n | tostring] = .q[0] | .q = .q[1:]
+        elif ($s.ctx | not) then .orphans += 1
+        else . end
+      else . end)) as $pairs
+  | $pairs.m as $call
   | def cmd: (.args.CommandLine // "") | tostring;
     def call_of: $call[.n | tostring];
     def message_text: (.e.content // "") | ((capture("content=(?<c>[\\s\\S]*)$").c // .));
+    def task_of: (capture("sender=[^ ]*/(?<t>task-[0-9]+)").t // "task");
+    # Only a command own header line gives its exit code; its output may quote others.
+    def command_exit: capture("(Completed At: [^\\n]*|output truncated:)\\nCommand exited with code (?<c>[0-9]+)\\.").c;
+    def task_exit: capture("(finished with result|output truncated):\\n(Duration: [^\\n]*\\n)?Command exited with code (?<c>[0-9]+)\\.").c;
+    def task_end: test("Task id \"[^\"]*\" (finished with result|failed with result|was canceled)");
   {
+    turn: "PLANNER_RESPONSE",
+    turns: ($plans | length),
+    unknown: ([$steps[] | .e.type | tostring | select(IN("PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE", "USER_INPUT", "CHECKPOINT", "ERROR_MESSAGE") | not)] | counts),
+    orphans: $pairs.orphans,
     times: [$steps[] | .e.created_at | epoch | select(. != null)],
     last: ([$plans[] | select(((.e.content // "") | length) > 0) | {n, t: .e.content}] | last),
     models: [$plans[] | .e.model // empty],
@@ -117,23 +152,29 @@ def agy($rows):
       cache_write: 0
     }),
     tools: [$plans[] | (.e.tool_calls // [])[] | .name],
-    # Only a command's own header line gives its exit code; its output may quote others.
     failed: ([
       ($steps[] | select(.e.status == "ERROR")
         | {n, s: "\((call_of.name) // "step"): \((.e.content // "") | ((capture("error in step execution: (?<m>[\\s\\S]*)").m // .)) | head200)"}),
       ($steps[] | select(.e.type == "GENERIC")
-        | ((.e.content // "") | (capture("(^|\\n)Command exited with code (?<c>[1-9][0-9]*)\\.").c // empty)) as $code
+        | ((.e.content // "") | command_exit // "0") as $code
+        | select($code != "0")
         | ((.e.content | (capture("Command output:\\s*(?<o>[\\s\\S]*)").o // "")) | head200) as $out
         | {n, s: "exit \($code): \((call_of | cmd) | .[0:100] | oneline) — \($out)"}),
-      ($steps[] | select(.e.type == "SYSTEM_MESSAGE" and ((.e.content // "") | test("Task id \"[^\"]*\" finished with result")))
-        | ((.e.content // "") | ((capture("\\nCommand exited with code (?<c>[0-9]+)\\.").c // "0") | select(. != "0"))) as $code
-        | {n, s: "background \((.e.content | (capture("sender=[^ ]*/(?<t>task-[0-9]+)").t // "task"))): exit \($code)"})
+      ($steps[] | select(.e.type == "SYSTEM_MESSAGE") | (.e.content // "") as $c
+        | if ($c | test("Task id \"[^\"]*\" failed with result")) then
+            {n, s: "background \($c | task_of) failed: \(($c | capture("failed with result:\\s*(?<m>[\\s\\S]*)").m // "") | sub("</SYSTEM_MESSAGE>[\\s\\S]*$"; "") | head200)"}
+          elif ($c | test("Task id \"[^\"]*\" finished with result")) then
+            ($c | task_exit // "0") as $code | select($code != "0")
+            | {n, s: "background \($c | task_of): exit \($code)"}
+          else empty end)
     ] | byn),
-    background: ([$steps[] | select(.e.type == "SYSTEM_MESSAGE" and ((.e.content // "") | test("Task id \"[^\"]*\" (finished|was canceled)")))
+    errors: ([$steps[] | select(.e.type == "ERROR_MESSAGE") | {n, s: ((.e.content // .e.error // "") | head200)}] | byn),
+    background: ([$steps[] | select(.e.type == "SYSTEM_MESSAGE" and ((.e.content // "") | task_end))
       | (.e.content // "") as $c
-      | ($c | (capture("sender=[^ ]*/(?<t>task-[0-9]+)").t // "task")) as $task
+      | ($c | task_of) as $task
       | {n, s: (if ($c | test("was canceled")) then "\($task) canceled"
-          else "\($task) \(($c | (capture("Duration: (?<d>[^\\n]*)").d // "?"))) exit \(($c | (capture("exited with code (?<x>[0-9]+)").x // "?")))" end)}] | byn),
+          elif ($c | test("\" failed with result")) then "\($task) failed"
+          else "\($task) \(($c | (capture("Duration: (?<d>[^\\n]*)").d // "?"))) exit \($c | task_exit // "?")" end)}] | byn),
     compactions: ([$steps[] | select(.e.type == "CHECKPOINT") | {n, s: (.e.created_at | epoch | iso)}] | byn),
     plugin: ([
       ($plans[] | .n as $n | (.e.tool_calls // [])[] | select(.name == "read_file" and ((.args.Path // "") | plugin_path)) | {n: $n, s: "read \(.args.Path | plugin_rel)"}),
@@ -141,7 +182,7 @@ def agy($rows):
         | {n, s: "ran \(($c | cmd) | script_name)\(if ((.e.content // "") | test("background task")) then " (background)" elif ((.e.content // "") | script_result | length) > 0 then ": " + ((.e.content // "") | script_result) else "" end)"})
     ] | byn),
     messages: ([
-      ($steps[] | select(.e.type == "SYSTEM_MESSAGE" and ((.e.content // "") | test("\\[Message\\]")) and (((.e.content // "") | test("Task id \"[^\"]*\" (finished|was canceled)")) | not))
+      ($steps[] | select(.e.type == "SYSTEM_MESSAGE" and ((.e.content // "") | test("\\[Message\\]")) and (((.e.content // "") | task_end) | not))
         | {n, s: "from \(((.e.content // "") | (capture("sender=(?<s>[^ ]+)").s // "?")) | .[0:8]): \(message_text | head200)"}),
       ($plans[] | .n as $n | (.e.tool_calls // [])[] | select(.name == "send_message")
         | {n: $n, s: "to \((.args.Recipient // "?") | tostring | .[0:8]): \((.args.Message // "") | head200)"}),
@@ -152,29 +193,40 @@ def agy($rows):
     gaps: gaps([$steps[] | {n, t: (.e.created_at | epoch)}])
   };
 
+# The first $ctx lines are tool calls from before the window, and number 0.
 # Claude Code logs what reaches a busy session as a queued command, not a user
 # entry. Reading both keeps owner input, messages and notifications whole.
-[inputs] | to_entries | map({n: (.key + $from + 1), e: (.value | try fromjson catch null)})
+[inputs] | to_entries
+| map((.key < $ctx) as $c
+    | {n: (if $c then 0 else .key - $ctx + $from + 1 end), ctx: $c, e: (.value | try fromjson catch null)})
+| ([.[] | select(.ctx | not)] | length) as $entries
+| ([.[] | select((.ctx | not) and (.e | type) != "object")] | length) as $bad
 | map(select(.e | type == "object")
     | if .e.type == "attachment" and .e.attachment.type? == "queued_command"
       then .e = (.e + {type: "user", origin: .e.attachment.origin, message: {content: .e.attachment.prompt}})
-      else . end) as $rows
-| (if any($rows[]; .e.step_index != null) then "agy" else "claude" end) as $format
-| (if $format == "agy" then agy($rows) else claude($rows) end) as $d
+      else . end) as $all
+| (if any($all[]; .e.step_index != null) then "agy" else "claude" end) as $format
+| (if $format == "agy" then agy($all) else claude($all) end) as $d
 | "log \($log)",
   "format \($format) | entries \($from + 1)-\($to) | \($d.times | min | iso) → \($d.times | max | iso)",
+  (if $bad > 0 then "warn \($bad) entries are not JSON" else empty end),
+  # Real logs run under 100 lines between turns.
+  (if $entries >= 200 and $d.turns == 0 then "warn no \($d.turn) entries among \($entries): the log format may have changed" else empty end),
+  (if ($d.unknown | length) > 0 then "warn step types this digest does not read: \($d.unknown)" else empty end),
+  (if $d.orphans > 0 then "warn \($d.orphans) tool results have no call in the window or the \($lookback) lines before it" else empty end),
   (if $d.last then "last [\($d.last.n)] \($d.last.t | tail200)" else empty end),
   (if ($d.models | length) > 0 then "models \($d.models | counts)" else empty end),
   "tokens in \($d.tokens.in) out \($d.tokens.out) cache-read \($d.tokens.cache_read) cache-write \($d.tokens.cache_write)",
   (if ($d.tools | length) > 0 then "tools \($d.tools | counts)" else empty end),
   section("failed"; $d.failed),
+  section("api errors"; $d.errors),
   section("plugin"; $d.plugin),
   section("background"; $d.background),
   section("compactions"; $d.compactions),
   section("messages"; $d.messages),
   section("owner"; $d.owner),
   section("gaps"; $d.gaps)
-JQ
+'
 
 log=${1:-}
 [ -n "$log" ] || usage
@@ -206,8 +258,18 @@ if [ "$from" -eq "$total" ]; then
   exit 0
 fi
 
-out=$(tail -n +"$((from + 1))" "$log" | head -n "$((total - from))" \
-  | jq -R -n -r --argjson from "$from" --argjson to "$total" --arg log "$log" "$PROG") \
+start=1
+[ "$from" -le "$LOOKBACK" ] || start=$((from - LOOKBACK + 1))
+calls_before() {
+  [ "$from" -eq 0 ] || sed -n "${start},${from}p;${from}q" "$log" | grep -E "$CALLS"
+}
+ctx=$(calls_before | wc -l | tr -d ' ')
+
+out=$( {
+  calls_before
+  tail -n +"$((from + 1))" "$log" | head -n "$((total - from))"
+} | jq -R -n -r --argjson from "$from" --argjson to "$total" --argjson ctx "$ctx" \
+  --argjson lookback "$LOOKBACK" --arg log "$log" --arg names "$(plugin_scripts)" "$PROG") \
   || fail "cannot read entries of $log"
 
 count=$(printf '%s\n' "$out" | wc -l | tr -d ' ')

@@ -1,0 +1,43 @@
+#!/bin/bash
+# keep --run <run folder>: copies every log the run's watch has seen, gzipped,
+# into <run>/evidence/logs/, so citations outlive the harness. Claude Code
+# deletes transcripts after 30 days by default. Skips a copy newer than its log.
+# Prints "kept <copy>" or "fail <reason>" per log, and exits 1 on any failure.
+
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# shellcheck source=bin/lib.sh
+. "$ROOT/bin/lib.sh"
+
+fail() {
+  printf 'fail %s\n' "$*"
+  exit 1
+}
+
+[ "$#" -eq 2 ] && [ "$1" = --run ] || fail 'usage: keep --run <run folder>'
+run=$(run_dir "$2") || fail "the run folder must be under $ROOT/runs"
+[ -f "$run/watch.state" ] || fail "no watch state in $run: start a watch first"
+command -v jq > /dev/null 2>&1 || fail 'jq not installed'
+mkdir -p "$run/evidence/logs" || fail "cannot write $run/evidence/logs"
+
+# A pipe, not a here-string: bash 3.2 writes those to $TMPDIR, which a sandbox
+# may hide.
+jq -r '.snap.targets | to_entries[] | select(.value.kind != "tree") | .key as $k
+  | ([$k, .value.log]), (.value.children // {} | to_entries[] | ["\($k)/\(.key)", .value.log])
+  | select(.[1] != null and .[1] != "-") | join("\u001f")' "$run/watch.state" | {
+  failed=0
+  while IFS=$'\x1f' read -r key log; do
+    [ -n "$key" ] || continue
+    dst="$run/evidence/logs/$(printf '%s' "$key" | tr ':/' '--').jsonl.gz"
+    [ "$dst" -nt "$log" ] && continue
+    if [ -f "$log" ] && gzip -c "$log" > "$dst.tmp" && mv "$dst.tmp" "$dst"; then
+      printf 'kept %s\n' "$dst"
+    else
+      rm -f "$dst.tmp"
+      printf 'fail cannot copy %s\n' "$log"
+      failed=1
+    fi
+  done
+  exit "$failed"
+}

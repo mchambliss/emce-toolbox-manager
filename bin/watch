@@ -1,16 +1,20 @@
 #!/bin/bash
-# watch --run <run folder> [--timeout <minutes>] [<target>...]: waits for events
-# in what a run watches, then reports what's new and exits. Targets are
-# claude:<session>, agy:<conversation> and tree:<main checkout>. Its state, kept
-# in <run>/watch.state, holds the targets and the sessions that joined, so
-# nothing is missed between watches. Polls every 60 seconds, and times out after
-# 30 minutes by default.
+# watch --run <run folder> [--batch <minutes>] [--timeout <minutes>] [<target>...]:
+# waits for events in what a run watches, then reports what's new and exits.
+# Targets are claude:<session>, agy:<conversation> and tree:<main checkout>; the
+# ones passed are the run's leads and projects. Its state, kept in
+# <run>/watch.state, holds the targets and the sessions that joined, so nothing
+# is missed between watches. Polls every 60 seconds.
+#
+# It exits at once on a milestone-class event: first sight of a target, a
+# Finished: ledger line, a checkpoint, a worktree gone, a session waiting on the
+# owner, a lead that ended, or an Antigravity lead that stopped. Other events
+# are gathered for up to --batch minutes (10), then reported together. With no
+# event, it prints "timeout" after --timeout minutes (30).
 
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-# Bash writes here-strings to $TMPDIR, which a sandbox may hide. runs/ is ours.
-mkdir -p "$ROOT/runs/.snap/tmp" 2> /dev/null && export TMPDIR="$ROOT/runs/.snap/tmp"
 NL=$'\n'
 POLL=60
 REPORT_LIMIT=300
@@ -23,15 +27,20 @@ fail() {
 }
 
 usage() {
-  fail 'usage: watch --run <run folder> [--timeout <minutes>] [<target>...]'
+  fail 'usage: watch --run <run folder> [--batch <minutes>] [--timeout <minutes>] [<target>...]'
 }
 
-run="" timeout=30 args=""
+run="" batch=10 timeout=30 args=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --run)
       [ "$#" -ge 2 ] || usage
       run=$2
+      shift 2
+      ;;
+    --batch)
+      [ "$#" -ge 2 ] || usage
+      batch=$2
       shift 2
       ;;
     --timeout)
@@ -48,22 +57,12 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$run" ] || usage
 case "$timeout" in '' | *[!0-9]* | 0) usage ;; esac
+case "$batch" in '' | *[!0-9]*) usage ;; esac
 command -v jq > /dev/null 2>&1 || fail 'jq not installed'
-# A run folder lives under this repo's runs/, wherever the watch starts from.
-case "$run" in /*) ;; *) run="$ROOT/$run" ;; esac
-case "$run" in
-  *..*) fail "the run folder must be under $ROOT/runs" ;;
-  "$ROOT"/runs/?*) ;;
-  *) fail "the run folder must be under $ROOT/runs" ;;
-esac
+run=$(run_dir "$run") || fail "the run folder must be under $ROOT/runs"
 mkdir -p "$run" 2> /dev/null || fail "cannot write $run"
 run=$(cd "$run" && pwd -P)
-
-common=$(git --no-optional-locks -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
-case "$common" in
-  */.git) SELF=${common%/.git} ;;
-  *) SELF=$ROOT ;;
-esac
+SELF=$(self_dir)
 
 LOCK="$run/watch.lock"
 STATE="$run/watch.state"
@@ -72,7 +71,7 @@ SNAP="$ROOT/runs/.snap/$$"
 if ! mkdir "$LOCK" 2> /dev/null; then
   holder=$(cat "$LOCK/pid" 2> /dev/null)
   if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
-    fail 'already watching'
+    fail "already watching: process $holder holds $LOCK"
   fi
   rm -rf "$LOCK"
   mkdir "$LOCK" 2> /dev/null || fail 'already watching'
@@ -81,7 +80,10 @@ printf '%s\n' "$$" > "$LOCK/pid"
 sleeper=""
 trap '[ -z "$sleeper" ] || kill "$sleeper" 2> /dev/null; rm -rf "$LOCK" "$SNAP"' EXIT
 trap 'exit 143' HUP INT TERM
-mkdir -p "$SNAP"
+prune_snaps
+mkdir -p "$SNAP/tmp"
+# Bash writes here-strings to $TMPDIR, which a sandbox may hide.
+export TMPDIR="$SNAP/tmp"
 
 # JSON goes through files here: a database's rows can pass the limit on one
 # command-line argument.
@@ -95,6 +97,9 @@ jq -c '.pos // {}' "$SNAP/state.json" > "$SNAP/pos.json"
 targets=$(jq -r --arg args "$args" \
   '((.targets // []) + ($args | split("\n") | map(select(length > 0)))) | unique | .[]' "$SNAP/state.json")
 [ -n "$targets" ] || usage
+# A state saved before leads were kept counts every target as a lead.
+leads=$(jq -c --arg args "$args" \
+  '((.leads // .targets // []) + ($args | split("\n") | map(select(length > 0)))) | unique' "$SNAP/state.json")
 
 # A log can move or vanish between a test and a read, so both always print a
 # number. A log of "-" is no log: never let grep or wc read stdin instead.
@@ -111,18 +116,21 @@ count_of() {
 }
 
 # snap_tree <main checkout>: the tree's worktrees, each with its last commit,
-# ledger lengths, files under docs/, and the reviewer ids in its ledger folders.
-# Copies changed .toolbox files into evidence/ on the way.
+# ledger lengths, ledgers with a Finished: line, files under docs/, and the
+# reviewer ids in its ledger folders. Copies changed .toolbox files into
+# evidence/ on the way. Fails when git lists no worktree.
 snap_tree() {
-  local path=$1 wt wts json="" head ledgers docs ids f rel dst
+  local path=$1 wt wts json="" head ledgers finished docs ids f rel dst
   wts=$(git --no-optional-locks -C "$path" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
+  [ -n "$wts" ] || return 1
   while IFS= read -r wt; do
     [ -n "$wt" ] && [ -d "$wt" ] || continue
     head=$(git --no-optional-locks -C "$wt" rev-parse HEAD 2> /dev/null)
-    ledgers="" docs="" ids=""
+    ledgers="" finished="" docs="" ids=""
     for f in "$wt"/.toolbox/*/progress.md; do
       [ -f "$f" ] || continue
       ledgers+="${f#"$wt"/}"$'\t'"$(lines_of "$f")"$NL
+      ! grep -q '^Finished:' "$f" 2> /dev/null || finished+="${f#"$wt"/}"$NL
     done
     for f in "$wt"/.toolbox/*/*; do
       [ -f "$f" ] || continue
@@ -140,10 +148,12 @@ snap_tree() {
       [ -n "$f" ] || continue
       docs+="${f#"$wt"/}"$'\t'"$(wc -c < "$f" | tr -d ' ') $(mtime_epoch "$f")"$NL
     done <<< "$(find "$wt/docs/specs" "$wt/docs/build" -type f 2> /dev/null)"
-    json+=$(jq -nc --arg wt "$wt" --arg head "$head" --arg ledgers "$ledgers" --arg docs "$docs" --arg ids "$ids" '
+    json+=$(jq -nc --arg wt "$wt" --arg head "$head" --arg ledgers "$ledgers" --arg finished "$finished" \
+      --arg docs "$docs" --arg ids "$ids" '
       def pairs: split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries;
       {($wt): {head: $head,
         ledgers: ($ledgers | pairs | map_values(tonumber)),
+        finished: ($finished | split("\n") | map(select(length > 0))),
         docs: ($docs | pairs),
         ids: ($ids | split("\n") | map(select(test(":.+"))))}}')$NL
   done <<< "$wts"
@@ -171,11 +181,12 @@ snap_claude() {
       children+=$(jq -c --arg id "${id#agent-}" --arg log "$f" --argjson lines "$(lines_of "$f")" \
         '{($id): {status: (if .finished == true then "finished" else "busy" end),
           role: (.agentType // "-"), title: (.description // ""), log: $log, lines: $lines}}' "$meta" 2> /dev/null \
-        || jq -nc --arg id "${id#agent-}" --arg log "$f" '{($id): {status: "busy", role: "-", title: "", log: $log, lines: 0}}')$NL
+        || jq -nc --arg id "${id#agent-}" --arg log "$f" --argjson lines "$(lines_of "$f")" \
+          '{($id): {status: "busy", role: "-", title: "", log: $log, lines: $lines}}')$NL
     done
   fi
   printf '%s' "$children" | jq -sc --arg status "$status" --arg cwd "$cwd" --arg log "${log:--}" \
-    --argjson lines "$(lines_of "$log")" --argjson compactions "$(count_of '"compact_boundary"' "$log")" \
+    --argjson lines "$(lines_of "$log")" --argjson compactions "$(count_of '"subtype":"compact_boundary"' "$log")" \
     '{kind: "claude", status: $status, cwd: $cwd, log: $log, lines: $lines, compactions: $compactions, children: (add // {})}'
 }
 
@@ -200,14 +211,24 @@ snap_agy() {
 }
 
 # snapshot: writes every target's state, sessions that joined a tree included,
-# to $SNAP/new.json, and adds those sessions to $targets.
+# to $SNAP/new.json, and adds those sessions to $targets. A target that can't be
+# read this poll keeps its last state.
 snapshot() {
   local t joined entry
-  claude_live | jq -sc . > "$SNAP/live.json"
+  claude_live 2> "$SNAP/claude.err" | jq -sc . > "$SNAP/live.json"
   agy_rows "$SNAP" > "$SNAP/rows.json" 2> "$SNAP/agy.err"
   : > "$SNAP/trees"
+  : > "$SNAP/tree.err"
   while IFS= read -r t; do
-    case "$t" in tree:*) snap_tree "${t#tree:}" | jq -c --arg k "$t" '{($k): .}' >> "$SNAP/trees" ;; esac
+    case "$t" in
+      tree:*)
+        if ! entry=$(snap_tree "${t#tree:}"); then
+          printf 'fail\t%s\tgit lists no worktree: kept the last state\n' "$t" >> "$SNAP/tree.err"
+          entry=$(jq -c --arg k "$t" '.targets[$k] // empty' "$SNAP/old.json")
+        fi
+        [ -z "$entry" ] || printf '%s' "$entry" | jq -c --arg k "$t" '{($k): .}' >> "$SNAP/trees"
+        ;;
+    esac
   done <<< "$targets"
   jq -sc 'add // {}' "$SNAP/trees" > "$SNAP/trees.json"
   # A session joins a tree when its folder is the checkout or one of its
@@ -232,10 +253,14 @@ snapshot() {
     case "$t" in
       claude:*) entry=$(snap_claude "${t#claude:}") ;;
       # When a database can't be read, its conversations keep their last state.
-      agy:*) [ -s "$SNAP/agy.err" ] || entry=$(snap_agy "${t#agy:}") ;;
+      agy:*)
+        if [ ! -s "$SNAP/agy.err" ] \
+          || jq -e --arg id "${t#agy:}" 'any(.[]; .id == $id)' "$SNAP/rows.json" > /dev/null 2>&1; then
+          entry=$(snap_agy "${t#agy:}")
+        fi
+        ;;
       *) continue ;;
     esac
-    # A snapshot that failed keeps the target's last state, so nothing is lost.
     printf '%s' "$entry" | jq -e 'type == "object"' > /dev/null 2>&1 \
       || entry=$(jq -c --arg k "$t" '.targets[$k] // empty' "$SNAP/old.json")
     [ -z "$entry" ] || printf '%s' "$entry" | jq -c --arg k "$t" '{($k): .}' >> "$SNAP/sessions"
@@ -249,22 +274,31 @@ snapshot() {
 events() {
   jq -nr --slurpfile old "$SNAP/old.json" --slurpfile new "$SNAP/new.json" '
     $old[0] as $old | $new[0] as $new
-    | def ledger_lines($o; $n): [$n.ledgers | to_entries[] | select(.value > ($o.ledgers[.key] // 0))
+    | def nolog: if .log == "-" then ", no log" else "" end;
+    def ledger_lines($o; $n): [$n.ledgers | to_entries[] | select(.value > ($o.ledgers[.key] // 0))
         | "\(.key) +\(.value - ($o.ledgers[.key] // 0))"];
+    def finished($w; $o; $n): (($n.finished // []) - ($o.finished // []))[] | "\($w)/\(.)";
     def doc_changes($o; $n): [($n.docs | to_entries[] | select(($o.docs[.key] // "") != .value) | .key),
       ((($o.docs | keys) - ($n.docs | keys))[])];
     [$new.targets | to_entries[] | .key as $k | .value as $n | ($old.targets[$k] // null) as $o
       | if $o == null then
           {kind: (if ($new.joined | index($k)) then "joined" else "new" end), target: $k,
            detail: (if $n.kind == "tree" then "\($n.worktrees | length) worktrees"
-             else "status \($n.status), \($n.children | length) children" end)}
+             else "status \($n.status), \($n.children | length) children\($n | nolog)" end)}
         elif $n.kind == "tree" then
           ((($o.worktrees | keys) - ($n.worktrees | keys))[] | {kind: "gone", target: $k, detail: .}),
-          ((($n.worktrees | keys) - ($o.worktrees | keys))[] | {kind: "worktree", target: $k, detail: .}),
           ($n.worktrees | to_entries[] | .key as $w | .value as $wn | ($o.worktrees[$w] // null) as $wo
-            | select($wo != null)
-            | (ledger_lines($wo; $wn)[] | {kind: "ledger", target: $k, detail: "\($w)/\(.)"}),
-              (doc_changes($wo; $wn) | select(length > 0) | {kind: "docs", target: $k, detail: "\($w): \(join(", "))"}))
+            | if $wo == null then
+                {kind: "worktree", target: $k, detail: $w},
+                (finished($w; {}; $wn) | {kind: "finished", target: $k, detail: .})
+              else
+                (ledger_lines($wo; $wn)[] | {kind: "ledger", target: $k, detail: "\($w)/\(.)"}),
+                (finished($w; $wo; $wn) | {kind: "finished", target: $k, detail: .}),
+                (doc_changes($wo; $wn) as $d
+                  | ($d | map(select(startswith("docs/build/checkpoints/")))) as $cp
+                  | (if ($cp | length) > 0 then {kind: "checkpoint", target: $k, detail: "\($w): \($cp | join(", "))"} else empty end),
+                    (($d - $cp) | select(length > 0) | {kind: "docs", target: $k, detail: "\($w): \(join(", "))"}))
+              end)
         else
           (if $o.status != $n.status then
              {kind: (if $n.status == "ended" then "ended" else "status" end), target: $k, detail: "\($o.status) -> \($n.status)"}
@@ -272,7 +306,7 @@ events() {
           (if $n.compactions > $o.compactions then
              {kind: "compacted", target: $k, detail: "\($n.compactions - $o.compactions) new"} else empty end),
           ($n.children | to_entries[] | ($o.children[.key] // null) as $oc
-            | if $oc == null then {kind: "child", target: $k, detail: "\(.key) \(.value.role) \(.value.status) \(.value.title)"}
+            | if $oc == null then {kind: "child", target: $k, detail: "\(.key) \(.value.role) \(.value.status) \(.value.title)\(.value | nolog)"}
               elif $oc.status == "busy" and .value.status != "busy" then
                 {kind: "child-done", target: $k, detail: "\(.key) \(.value.role) \(.value.status)"}
               else empty end)
@@ -280,12 +314,34 @@ events() {
     | .[] | [.kind, .target, (.detail | gsub("[\t\n\r]"; " "))] | join("\t")'
 }
 
+# urgent <events>: succeeds when an event shouldn't wait for the batch. A
+# Claude lead also shows idle while a background command runs, so only its
+# end or a wait on the owner counts.
+urgent() {
+  printf '%s\n' "$1" | jq -R -n -e --argjson leads "$leads" '
+    [inputs | split("\t") | {kind: .[0], target: .[1], detail: (.[2] // "")}]
+    | any(.[];
+        (.kind | IN("new", "finished", "checkpoint", "gone"))
+        or (.detail | endswith("-> waiting"))
+        or ((.target as $t | $leads | index($t)) != null
+            and (.kind == "ended"
+              or (.kind == "status" and (.target | startswith("agy:")) and (.detail | endswith("-> busy") | not)))))' \
+    > /dev/null 2>&1
+}
+
+# problems: the fail and warn lines from reading the harnesses and trees.
+problems() {
+  [ ! -s "$SNAP/agy.err" ] || awk '{ sub(/^fail /, ""); print "fail\tagy\t" $0 }' "$SNAP/agy.err"
+  [ ! -s "$SNAP/claude.err" ] || awk '{ sub(/^warn /, ""); print "warn\tclaude\t" $0 }' "$SNAP/claude.err"
+  [ ! -s "$SNAP/tree.err" ] || cat "$SNAP/tree.err"
+}
+
 # report <events>: the wake report: events, new ledger lines, new commits, and
-# a digest of each log that grew. Writes the new positions to pos.json.
+# a digest of each log that changed. Writes the new positions to pos.json.
 report() {
   local out w rel from to key log size p
   printf '== wake %s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
-  [ ! -s "$SNAP/agy.err" ] || awk '{ sub(/^fail /, ""); print "fail\tagy\t" $0 }' "$SNAP/agy.err"
+  problems
 
   out=$(jq -nr --slurpfile old "$SNAP/old.json" --slurpfile new "$SNAP/new.json" '
     $old[0] as $old
@@ -321,12 +377,13 @@ report() {
     done <<< "$out"
   fi
 
+  # A log shorter than its saved position was replaced: digest reads it again.
   out=$(jq -nr --slurpfile new "$SNAP/new.json" --slurpfile pos "$SNAP/pos.json" '
     $pos[0] as $pos
     | $new[0].targets | to_entries[] | select(.value.kind != "tree") | .key as $k
     | ([$k, .value.log, .value.lines]),
       (.value.children | to_entries[] | ["\($k)/\(.key)", .value.log, .value.lines])
-    | select(.[1] != "-" and .[2] > ($pos[.[0]] // 0))
+    | select(.[1] != "-" and .[2] > 0 and .[2] != ($pos[.[0]] // 0))
     | [.[0], .[1], ($pos[.[0]] // 0)] | map(tostring) | join("\u001f")')
   while IFS=$'\x1f' read -r key log p; do
     [ -n "$key" ] || continue
@@ -340,27 +397,42 @@ report() {
   done <<< "$out"
 }
 
+# finish <events>: prints the report, saves the state, and exits.
+finish() {
+  local total
+  report "$1" > "$SNAP/report"
+  # The targets list comes from memory: a target whose snapshot failed stays in it.
+  jq -n --slurpfile new "$SNAP/new.json" --slurpfile pos "$SNAP/pos.json" --arg targets "$targets" \
+    --argjson leads "$leads" --arg saved "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{targets: ($targets | split("\n") | map(select(length > 0))), leads: $leads,
+      snap: $new[0], pos: $pos[0], saved: $saved}' > "$STATE.tmp" \
+    && mv "$STATE.tmp" "$STATE"
+  cat "$SNAP/report" >> "$run/wakes.md"
+  total=$(wc -l < "$SNAP/report" | tr -d ' ')
+  head -n "$REPORT_LIMIT" "$SNAP/report"
+  [ "$total" -le "$REPORT_LIMIT" ] || printf '… %s more lines in %s\n' "$((total - REPORT_LIMIT))" "$run/wakes.md"
+  exit 0
+}
+
+# Events are measured against the state at start, so a batch reports their sum.
 start=$(date +%s)
+first=""
 while :; do
   snapshot
   evs=$(events)
-  if [ -n "$evs" ]; then
-    report "$evs" > "$SNAP/report"
-    # The targets list comes from memory: a target whose snapshot failed stays in it.
-    jq -n --slurpfile new "$SNAP/new.json" --slurpfile pos "$SNAP/pos.json" --arg targets "$targets" \
-      --arg saved "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      '{targets: ($targets | split("\n") | map(select(length > 0))), snap: $new[0], pos: $pos[0], saved: $saved}' > "$STATE.tmp" \
-      && mv "$STATE.tmp" "$STATE"
-    cat "$SNAP/report" >> "$run/wakes.md"
-    total=$(wc -l < "$SNAP/report" | tr -d ' ')
-    head -n "$REPORT_LIMIT" "$SNAP/report"
-    [ "$total" -le "$REPORT_LIMIT" ] || printf '… %s more lines in %s\n' "$((total - REPORT_LIMIT))" "$run/wakes.md"
-    exit 0
-  fi
-  if [ $(($(date +%s) - start)) -ge $((timeout * 60)) ]; then
-    printf 'timeout\n'
-    [ ! -s "$SNAP/agy.err" ] || awk '{ sub(/^fail /, ""); print "fail\tagy\t" $0 }' "$SNAP/agy.err"
-    exit 0
+  now=$(date +%s)
+  if [ -z "$evs" ]; then
+    first=""
+    if [ $((now - start)) -ge $((timeout * 60)) ]; then
+      printf 'timeout\n'
+      problems
+      exit 0
+    fi
+  else
+    [ -n "$first" ] || first=$now
+    if urgent "$evs" || [ $((now - first)) -ge $((batch * 60)) ] || [ $((now - start)) -ge $((timeout * 60)) ]; then
+      finish "$evs"
+    fi
   fi
   # Waiting on a background sleep lets a signal stop the watch at once.
   sleep "$POLL" &

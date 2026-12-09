@@ -3,14 +3,13 @@
 # tab-separated line each after a header, children after their parent.
 # Running sessions only, unless --since adds those active within <hours>.
 # Leaves out sessions in this repo (the manager's own), and test runs in temp
-# folders: ended Claude sessions and idle Antigravity ones. Exits 0 when it read
-# at least one harness, and 1 otherwise.
+# folders: ended Claude sessions and idle Antigravity ones. Prints "warn" lines
+# on stderr when this session is missing from its own harness's list. Exits 0
+# when it read at least one harness, and 1 otherwise.
 
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-# Bash writes here-strings to $TMPDIR, which a sandbox may hide. runs/ is ours.
-mkdir -p "$ROOT/runs/.snap/tmp" 2> /dev/null && export TMPDIR="$ROOT/runs/.snap/tmp"
 NL=$'\n'
 # shellcheck source=bin/lib.sh
 . "$ROOT/bin/lib.sh"
@@ -41,25 +40,36 @@ command -v jq > /dev/null 2>&1 || {
   exit 1
 }
 
-common=$(git --no-optional-locks -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
-case "$common" in
-  */.git) SELF=${common%/.git} ;;
-  *) SELF=$ROOT ;;
-esac
-
+SELF=$(self_dir)
 cutoff=$(($(date +%s) - since * 3600))
+prune_snaps
 SNAP="$ROOT/runs/.snap/$$"
 trap 'rm -rf "$SNAP"' EXIT
-mkdir -p "$SNAP" 2> /dev/null
+mkdir -p "$SNAP/tmp" 2> /dev/null
+# Bash writes here-strings to $TMPDIR, which a sandbox may hide.
+export TMPDIR="$SNAP/tmp"
 
 records=""
 read_any=no
 
-# record <harness> <id> <host> <parent> <role> <status> <last> <folder> <title> <log>
+# record <harness> <id> <parent> <role> <status> <last> <folder> <title> <log>
 record() {
-  records+=$(jq -nc --arg harness "$1" --arg id "$2" --arg host "$3" --arg parent "$4" \
-    --arg role "$5" --arg status "$6" --arg last "$7" --arg folder "$8" --arg title "$9" \
-    --arg log "${10}" '$ARGS.named')$NL
+  records+=$(jq -nc --arg harness "$1" --arg id "$2" --arg parent "$3" --arg role "$4" \
+    --arg status "$5" --arg last "$6" --arg folder "$7" --arg title "$8" --arg log "$9" \
+    '$ARGS.named')$NL
+}
+
+# missing_self <harness> <ids>: warns when this session runs in that harness but
+# isn't among the ids it listed, which means its format may have changed.
+missing_self() {
+  local id
+  case "$1" in
+    claude) id=${CLAUDE_CODE_SESSION_ID:-} ;;
+    *) id=${ANTIGRAVITY_CONVERSATION_ID:-} ;;
+  esac
+  [ -n "$id" ] || return 0
+  case "$2" in *" $id "*) return 0 ;; esac
+  printf 'warn this session is missing from the %s sessions read: the format may have changed\n' "$1" >&2
 }
 
 # claude_subagents <session id> <log>
@@ -76,29 +86,32 @@ claude_subagents() {
       status=busy
     fi
     id=$(basename "$f" .jsonl)
-    record claude "${id#agent-}" - "$1" "$(jq -r '.agentType // "-"' "$meta" 2> /dev/null)" "$status" \
+    record claude "${id#agent-}" "$1" "$(jq -r '.agentType // "-"' "$meta" 2> /dev/null)" "$status" \
       "$(mtime_iso "$f")" - "$(jq -r '.description // ""' "$meta" 2> /dev/null)" "$f"
   done
 }
 
 read_claude() {
-  local live sid cwd name status host log running=" " e f folder title
-  [ -d "$HOME/.claude" ] || return 0
+  local live sid cwd name status log running=" " e f folder title
+  [ -d "$CLAUDE_HOME" ] || return 0
   read_any=yes
-  live=$(claude_live | jq -r '[.sid, .cwd, .name, .status, .host] | join("\u001f")')
-  while IFS=$'\x1f' read -r sid cwd name status host; do
+  live=$(claude_live | jq -r '[.sid, .cwd, .name, .status] | join("\u001f")')
+  while IFS=$'\x1f' read -r sid cwd name status; do
     [ -n "$sid" ] || continue
     log=$(claude_log "$sid")
     running+="$sid "
-    record claude "$sid" "$host" - - "$status" \
+    record claude "$sid" - - "$status" \
       "$([ -n "$log" ] && mtime_iso "$log" || printf '%s' -)" "$cwd" "$name" "${log:--}"
     [ -z "$log" ] || claude_subagents "$sid" "$log"
   done <<< "$live"
+  missing_self claude "$running"
 
   [ "$since" -gt 0 ] || return 0
   # Ended sessions: one log per session id, the newest when two folders hold it.
-  for f in "$HOME"/.claude/projects/*/*.jsonl; do
+  # Claude Code sets a replaced log aside as <id>.orphaned-<time>.jsonl.
+  for f in "$CLAUDE_HOME"/projects/*/*.jsonl; do
     [ -f "$f" ] || continue
+    case "$(basename "$f" .jsonl)" in *.*) continue ;; esac
     e=$(mtime_epoch "$f")
     [ "$e" -ge "$cutoff" ] || continue
     printf '%s\t%s\t%s\n' "$(basename "$f" .jsonl)" "$e" "$f"
@@ -107,7 +120,7 @@ read_claude() {
     case "$running" in *" $sid "*) continue ;; esac
     folder=$(tail -n 40 "$f" | jq -R -r 'fromjson? | .cwd // empty' 2> /dev/null | tail -n 1)
     title=$(grep -h '"type":"custom-title"' "$f" 2> /dev/null | tail -n 1 | jq -r '.customTitle // empty' 2> /dev/null)
-    record claude "$sid" - - - ended "$(mtime_iso "$f")" "${folder:--}" "$title" "$f"
+    record claude "$sid" - - ended "$(mtime_iso "$f")" "${folder:--}" "$title" "$f"
   done < "$SNAP/claude-ended"
 }
 
@@ -117,6 +130,7 @@ read_agy() {
   rc=$?
   [ "$rc" -eq 0 ] || return 0
   read_any=yes
+  missing_self agy " $(printf '%s' "$rows" | jq -r 'map(.id) | join(" ")') "
   # A row with no time in its database (the CLI's can stay at the year 0001)
   # takes its log's time, before parents are found, so an old child can't keep
   # an old parent listed.
@@ -143,9 +157,9 @@ read_agy() {
   while IFS=$'\x1f' read -r harness id parent role status folder title log; do
     log=$(agy_log "$log")
     if [ "$log" = - ]; then
-      record "$harness" "$id" - "$parent" "$role" "$status" - "$folder" "$title" -
+      record "$harness" "$id" "$parent" "$role" "$status" - "$folder" "$title" -
     else
-      record "$harness" "$id" - "$parent" "$role" "$status" "$(mtime_iso "$log")" "$folder" "$title" "$log"
+      record "$harness" "$id" "$parent" "$role" "$status" "$(mtime_iso "$log")" "$folder" "$title" "$log"
     fi
   done <<< "$rows"
 }
@@ -154,7 +168,7 @@ read_claude
 read_agy
 
 if [ "$read_any" != yes ]; then
-  fail_line 'no harness could be read: ~/.claude or ~/.gemini/antigravity*'
+  fail_line "no harness could be read: $CLAUDE_HOME or ~/.gemini/antigravity*"
   exit 1
 fi
 
@@ -166,9 +180,9 @@ printf '%s' "$records" | jq -s -r --arg self "$SELF" '
   | map(select((mine or scratch | not) and ((.parent as $p | $out | index($p)) | not))) as $rows
   | ($rows | map(.id)) as $ids
   | def tree($p): ($rows | map(select(.parent == $p)) | sort_by(.last) | reverse)[] | ., tree(.id);
-  "harness\tid\thost id\tparent id\trole\tstatus\tlast activity\tfolder\ttitle\tlog",
+  "harness\tid\tparent id\trole\tstatus\tlast activity\tfolder\ttitle\tlog",
   (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
     | ., tree(.id))
   | if type == "string" then . else
-      [.harness, .id, .host, .parent, .role, .status, .last, .folder, .title, .log] | map(clean) | join("\t")
+      [.harness, .id, .parent, .role, .status, .last, .folder, .title, .log] | map(clean) | join("\t")
     end'

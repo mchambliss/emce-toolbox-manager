@@ -1,5 +1,8 @@
 # shellcheck shell=bash
-# lib.sh: shared by bin/sessions and bin/watch. Sourcing it runs nothing.
+# lib.sh: shared by the scripts in bin/. Sourcing it runs nothing. Callers set
+# ROOT to this repo first.
+
+CLAUDE_HOME=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 
 mtime_iso() {
   date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2> /dev/null || printf '%s' -
@@ -9,11 +12,46 @@ mtime_epoch() {
   date -r "$1" +%s 2> /dev/null || printf '0'
 }
 
+# self_dir: the main checkout of this repo, whose sessions are the manager's own.
+self_dir() {
+  local common
+  common=$(git --no-optional-locks -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+  case "$common" in
+    */.git) printf '%s\n' "${common%/.git}" ;;
+    *) printf '%s\n' "$ROOT" ;;
+  esac
+}
+
+# run_dir <path>: the run folder's full path, when it lies under runs/.
+run_dir() {
+  local run=$1
+  case "$run" in /*) ;; *) run="$ROOT/$run" ;; esac
+  case "$run" in
+    *..*) return 1 ;;
+    "$ROOT"/runs/?*) printf '%s\n' "$run" ;;
+    *) return 1 ;;
+  esac
+}
+
+# prune_snaps: deletes copies left in runs/.snap/ by a script that was killed
+# before its exit trap ran.
+prune_snaps() {
+  local d pid
+  for d in "$ROOT"/runs/.snap/*/; do
+    [ -d "$d" ] || continue
+    pid=$(basename "$d")
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    kill -0 "$pid" 2> /dev/null || rm -rf "$d"
+  done
+  rmdir "$ROOT/runs/.snap/tmp" 2> /dev/null
+  return 0
+}
+
 # claude_log <session id>: the newest copy of the session's log. A session that
 # enters a worktree moves its log, and a stale copy can stay behind.
 claude_log() {
   local best="" f
-  for f in "$HOME"/.claude/projects/*/"$1".jsonl; do
+  for f in "$CLAUDE_HOME"/projects/*/"$1".jsonl; do
     [ -f "$f" ] || continue
     if [ -z "$best" ] || [ "$f" -nt "$best" ]; then best=$f; fi
   done
@@ -21,21 +59,27 @@ claude_log() {
 }
 
 # claude_live: one JSON object per running Claude Code session, with sid, cwd,
-# name, status and host.
+# name and status (busy, idle or waiting). It asks `claude agents --json`, the
+# documented list. Without the claude command it reads the session registry,
+# and when the command fails it says so on stderr first.
 claude_live() {
-  local f fields pid sid cwd name status reg host start
-  for f in "$HOME"/.claude/sessions/*.json; do
+  local out f pid
+  if command -v claude > /dev/null 2>&1; then
+    if out=$(claude agents --json < /dev/null 2> /dev/null) \
+      && printf '%s' "$out" | jq -e 'type == "array"' > /dev/null 2>&1; then
+      printf '%s' "$out" | jq -c '.[] | select((.sessionId // "") != "" and .pid != null)
+        | {sid: .sessionId, cwd: (.cwd // ""), name: (.name // ""), status: (.status // "busy")}'
+      return 0
+    fi
+    printf 'warn claude agents --json failed: read %s/sessions instead\n' "$CLAUDE_HOME" >&2
+  fi
+  for f in "$CLAUDE_HOME"/sessions/*.json; do
     [ -f "$f" ] || continue
-    fields=$(jq -r '[.pid, .sessionId, .cwd, .name, .status, .procStart, .hostSessionId] | map(. // "" | tostring | gsub("[\t\n\r]"; " ")) | join("\u001f")' "$f" 2> /dev/null) || continue
-    IFS=$'\x1f' read -r pid sid cwd name status reg host <<< "$fields"
+    pid=$(jq -r '.pid // "" | tostring' "$f" 2> /dev/null)
     case "$pid" in '' | *[!0-9]*) continue ;; esac
     kill -0 "$pid" 2> /dev/null || continue
-    # A reused process id has a different start time. ps prints it like procStart, in UTC.
-    start=$(TZ=UTC ps -p "$pid" -o lstart= 2> /dev/null | tr -s ' ' | sed 's/^ //; s/ $//')
-    reg=$(printf '%s' "$reg" | tr -s ' ')
-    [ -z "$reg" ] || [ "$start" = "$reg" ] || continue
-    jq -nc --arg sid "$sid" --arg cwd "$cwd" --arg name "$name" --arg status "${status:-busy}" \
-      --arg host "${host:--}" '$ARGS.named'
+    jq -c 'select((.sessionId // "") != "")
+      | {sid: .sessionId, cwd: (.cwd // ""), name: (.name // ""), status: (.status // "busy")}' "$f" 2> /dev/null
   done
 }
 
@@ -114,4 +158,17 @@ agy_log() {
   else
     printf '%s\n' -
   fi
+}
+
+# plugin_scripts: the names of the plugin's scripts, joined with "|", from every
+# installed copy of the plugin, or the names known when none is found.
+plugin_scripts() {
+  local f names=""
+  for f in "$CLAUDE_HOME"/plugins/cache/*/emce-toolbox/*/bin/* "$HOME"/.gemini/config/plugins/emce-toolbox/bin/*; do
+    [ -f "$f" ] && [ -x "$f" ] || continue
+    case "$(basename "$f")" in *[!A-Za-z0-9_-]*) continue ;; esac
+    names+="$(basename "$f")"$'\n'
+  done
+  names=$(printf '%s' "$names" | sort -u | paste -sd '|' -)
+  printf '%s\n' "${names:-agy-review|build-status|claude-review|codex-review|review-check|review-prep}"
 }
