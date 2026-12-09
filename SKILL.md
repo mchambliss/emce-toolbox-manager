@@ -187,12 +187,22 @@ Hold each build to the plugin's intent:
 | Area | Look for |
 |---|---|
 | Routing | the right skill or fast lane, the right size, optional features not offered |
-| Adherence | ledger lines as they become true, rulings instead of waiting, test first, checks before claims, model and effort on each dispatch, plain shell commands, worktree discipline, review grading and round limits, closing report and landing |
+| Plan | whether the outline set the architecture before the tasks: an interface for each shared piece, with its home and signature; the layer that owns each rule; where new code goes instead of a large file; seams for tests to control time, input and outside services. It names and places, but writes no function bodies or steps. Risk is marked only for data loss, security or concurrency. Whether the spec review caught what was missing. Where the build later copied code, or moved it into a shared piece, whether the outline should have named that piece |
+| Adherence | ledger lines as they become true, rulings instead of waiting, test first, checks before claims, model and effort on each dispatch, plain shell commands, worktree discipline, one behavior per commit with a subject that names it, repeated code moved into one shared piece after each group, review grading and round limits, `spec-mandated` findings left to the owner as `Open:` lines, the full check only once the review is over, closing report and landing |
 | Breakage | `fail` lines, non-zero exits, permission prompts or denials, sandbox errors, hooks that didn't fire, failed reviewers |
 | Time and tokens | long gaps, loops, repeated full checks, review rounds that changed nothing, tokens by phase |
-| Quality | review findings by grade across rounds and waves, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up |
-| Owner's time | each stop or question, and whether the plugin allows it |
+| Code | the diffs themselves: a rule in the wrong layer, a shared piece bypassed, copied logic, a file grown when the new code had a home of its own, one transition guarded by several flags, tests that check a chosen value or the code's structure rather than a behavior, fixed sleeps, test-only hooks in production code, task or session names in comments |
+| Quality | review findings by grade across rounds and waves, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up, rework the branch review forced on work nobody reviewed earlier |
+| Owner's time | each stop or question, and whether the plugin allows it; the `Open:` lines left to decide |
 | Compaction | whether it read the skill, spec and ledger again, and carried on correctly |
+
+Judge the code by reading it. A count, such as commits, lines or sleeps, is never a
+target. It is evidence only of a defect you can point at.
+
+On Antigravity, the plugin's compaction hook adds a step that starts
+`This conversation was just compacted` on the turn after a `CHECKPOINT`. It adds
+nothing when the session has already read its skill, steps or agent file, its spec
+or its ledger again. That silence is by design, not a hook that didn't fire.
 
 Give each finding a cause: plugin text, plugin script, harness, model or project. A
 tuning item is anything a change to the plugin would fix, whatever first caused it.
@@ -227,7 +237,8 @@ Mark them `raised`.
 When the owner asks, answer at once from `notes.md`, `wakes.md`, `evidence/` and the
 logs. A log the harness has deleted may still be in `evidence/logs/`, gzipped. A question never starts a second watch. For "why is the code getting worse?",
 compare review findings, rulings, reverts and failures across waves or builds, and
-show the trend with evidence.
+show the trend with evidence. Read the code too: reviews miss what the plugin
+doesn't ask them to look for.
 
 ## 8. Agree
 
