@@ -104,12 +104,21 @@ path `git --no-optional-locks -C <folder> worktree list` prints.
 For each build, find the plugin root its lead loaded:
 
 - **Claude Code:** `grep -o 'plugins/cache/[^/]*/emce-toolbox/[0-9.]*' <log> | head -1`.
-  The version is in the path. An update can remove that folder while the build
-  runs. If it's gone, say so, and read the plugin repo at the last commit whose
-  `.claude-plugin/plugin.json` has that version. Say it's the nearest copy, not
-  the exact one. `plugins/installed_plugins.json` in the same folder records the
-  installed version's `gitCommitSha`: when that version is the loaded one, the
-  repo's commits after it are changes the build doesn't run.
+  The version is in the path, but it doesn't pin the text: an update without a
+  new version rewrites that folder in place, and an update can remove it.
+  `plugins/installed_plugins.json` in the same folder records the installed
+  version's `gitCommitSha` and `lastUpdated`. The folder's update time is that
+  `lastUpdated` when it's the installed version, and otherwise its time in
+  `ls -ld`.
+  - If the folder is gone, or its update time is later than the session's first
+    entry, the loaded text is unknown. Say so in `notes.md`, and read the plugin
+    as it stood at the session's start:
+    `git --no-optional-locks -C <Claude Code plugin repo> log -1 --before="<session start>"`.
+    If that commit's `.claude-plugin/plugin.json` has another version, read the
+    last commit before it that has the loaded one. Say it's the nearest copy,
+    not the exact one.
+  - Otherwise, when the loaded version is the installed one, the repo's commits
+    after `gitCommitSha` are changes the build doesn't run.
 - **Antigravity:** the line `emce-toolbox plugin root: <path>` in step 0 or 1 of
   the log. The folder has no version, and an update replaces it in place. Its
   update time is the newest line of
@@ -125,7 +134,7 @@ moment of a build should look like. Note whether the plugin's repos, from
 `local.md`, have changes the watched build doesn't run.
 
 Read `<repo>/runs/history.md`, if it exists. Note in `notes.md` which past fixes
-this run can test.
+this run can test. A `superseded` fix is no longer in the plugin: skip it.
 
 ## 4. Watch
 
@@ -187,12 +196,12 @@ Hold each build to the plugin's intent:
 | Area | Look for |
 |---|---|
 | Routing | the right skill or fast lane, the right size, optional features not offered |
-| Plan | whether the outline set the architecture before the tasks: an interface for each shared piece, with its home and signature; the layer that owns each rule; where new code goes instead of a large file; seams for tests to control time, input and outside services. It names and places, but writes no function bodies or steps. Risk is marked only for data loss, security or concurrency. Whether the spec review caught what was missing. Where the build later copied code, or moved it into a shared piece, whether the outline should have named that piece |
-| Adherence | ledger lines as they become true, rulings instead of waiting, test first, checks before claims, model and effort on each dispatch, plain shell commands, worktree discipline, one behavior per commit with a subject that names it, repeated code moved into one shared piece after each group, review grading and round limits, `spec-mandated` findings left to the owner as `Open:` lines, the full check only once the review is over, closing report and landing |
+| Plan | whether the outline's shape set the design before the tasks: each unit the work adds or extracts, with its responsibility, interface and home; each data format two tasks share; the unit that owns each new rule; a split for each unwieldy file a task changes; the extraction of copied or tangled code the work touches; seams for tests to control time, input and outside services. A full spec's design says how the code is divided today and how the work changes it. A planned break of the standard is a shortcut, which the spec records as the owner's decision. The outline names and places, but writes no function bodies or steps. Risk is marked only for data loss, security or concurrency. Whether the spec review caught what was missing. Where the build later copied code, or moved it into a shared unit, whether the shape should have named that unit |
+| Adherence | ledger lines as they become true, the lead writing no code, the plugin's model rule on each dispatch, a `Group` line before each group's first commit, a group review before its `done` lines (none in a one-group build), fixes given to builders, rulings instead of waiting, rulings that take the sound way even when it costs more, a shortcut taken only when the spec records it as the owner's decision, test first, checks before claims, plain shell commands, worktree discipline with rebases only between groups, one behavior per commit with a subject that names it, every break of the standard graded `must-fix` and fixed, review grading and round limits, the full check at Start and once the review is over, a fix after that check built and reviewed, closing report and landing |
 | Breakage | `fail` lines, non-zero exits, permission prompts or denials, sandbox errors, hooks that didn't fire, failed reviewers |
 | Time and tokens | long gaps, loops, repeated full checks, review rounds that changed nothing, tokens by phase |
-| Code | the diffs themselves: a rule in the wrong layer, a shared piece bypassed, copied logic, a file grown when the new code had a home of its own, one transition guarded by several flags, tests that check a chosen value or the code's structure rather than a behavior, fixed sleeps, test-only hooks in production code, task or session names in comments |
-| Quality | review findings by grade across rounds and waves, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up, rework the branch review forced on work nobody reviewed earlier |
+| Code | the diffs themselves, against the plugin's standard: `## The standard` in `habits.md` (Claude Code) or `rules/habits.md` (Antigravity), the list builders and reviewers get. Judge the code the build added or changed, and code in it that repeats code outside it. A defect the standard doesn't name, such as task or session names in comments, is a tuning item |
+| Quality | review findings by grade across groups, rounds and waves, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up, what the branch review found that the group reviews missed |
 | Owner's time | each stop or question, and whether the plugin allows it; the `Open:` lines left to decide |
 | Compaction | whether it read the skill, spec and ledger again, and carried on correctly |
 
@@ -254,7 +263,9 @@ row. If the file doesn't exist, start it with this header:
 
 `Seen in` names the harness, plugin version and project. `Result` starts as
 `not seen yet`. When a later run shows whether a fix helped, set it to `helped`,
-`no change` or `worse`, with the evidence.
+`no change` or `worse`, with the evidence. When the plugin replaces a fix before
+a run tests it, set it to `superseded`, naming the version and what replaced it.
+When a fix ships, add the version and commits to `Handoff`.
 
 ## 9. Hand off
 
