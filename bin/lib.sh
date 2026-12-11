@@ -58,6 +58,20 @@ claude_log() {
   printf '%s\n' "$best"
 }
 
+# claude_child_status <meta file> <log>: a subagent's status: finished, stopped or
+# busy. Claude Code never marks one that was interrupted as finished.
+claude_child_status() {
+  if [ "$(jq -r '.finished // false' "$1" 2> /dev/null)" = true ]; then
+    printf 'finished\n'
+  elif tail -n 1 "$2" 2> /dev/null | jq -e '.type == "user" and (.message.content
+      | if type == "array" then .[0].text? // "" else . end
+      | strings | startswith("[Request interrupted by user"))' > /dev/null 2>&1; then
+    printf 'stopped\n'
+  else
+    printf 'busy\n'
+  fi
+}
+
 # claude_live: one JSON object per running Claude Code session, with sid, cwd,
 # name and status (busy, idle or waiting). It asks `claude agents --json`, the
 # documented list. Without the claude command it reads the session registry,

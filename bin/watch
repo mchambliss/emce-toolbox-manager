@@ -7,12 +7,11 @@
 # sessions that joined, so nothing is missed between watches. Polls every 60
 # seconds. Prints at most 120 lines or 10 KB of the report; wakes.md gets all.
 #
-# It exits at once on a milestone-class event: first sight of a target, a
-# Finished: ledger line, a checkpoint in the main checkout, a worktree gone, a
-# session waiting on the owner, a lead that ended, or an Antigravity lead that
-# stopped. Other events are gathered for up to --batch minutes (10), then
-# reported together. With no event, it prints "timeout" after --timeout minutes
-# (30).
+# It exits at once on an urgent event: first sight of a target, a Finished:
+# ledger line, a worktree gone, a session waiting on the owner, a lead that
+# ended, or an Antigravity lead that stopped. Other events are gathered for up to
+# --batch minutes (10), then reported together. With no event, it prints
+# "timeout" after --timeout minutes (30).
 
 set -u
 
@@ -174,7 +173,7 @@ snap_tree() {
 # snap_claude <session id>: status, log, its length and compactions, and the
 # subagents.
 snap_claude() {
-  local sid=$1 status cwd log children="" f meta id
+  local sid=$1 status cwd log children="" f meta id child
   status=$(jq -r --arg sid "$sid" 'map(select(.sid == $sid)) | .[0].status // "ended"' "$SNAP/live.json")
   cwd=$(jq -r --arg sid "$sid" 'map(select(.sid == $sid)) | .[0].cwd // empty' "$SNAP/live.json")
   [ -n "$cwd" ] || cwd=$(jq -r --arg k "claude:$sid" '.targets[$k].cwd // empty' "$SNAP/old.json")
@@ -189,11 +188,11 @@ snap_claude() {
       [ -f "$f" ] || continue
       meta="${f%.jsonl}.meta.json"
       id=$(basename "$f" .jsonl)
-      children+=$(jq -c --arg id "${id#agent-}" --arg log "$f" --argjson lines "$(lines_of "$f")" \
-        '{($id): {status: (if .finished == true then "finished" else "busy" end),
-          role: (.agentType // "-"), title: (.description // ""), log: $log, lines: $lines}}' "$meta" 2> /dev/null \
-        || jq -nc --arg id "${id#agent-}" --arg log "$f" --argjson lines "$(lines_of "$f")" \
-          '{($id): {status: "busy", role: "-", title: "", log: $log, lines: $lines}}')$NL
+      child=$(jq -c objects "$meta" 2> /dev/null)
+      children+=$(jq -nc --arg id "${id#agent-}" --arg log "$f" --argjson lines "$(lines_of "$f")" \
+        --arg status "$(claude_child_status "$meta" "$f")" --argjson meta "${child:-null}" \
+        '{($id): {status: $status, role: ($meta.agentType // "-"), title: ($meta.description // ""),
+          log: $log, lines: $lines}}')$NL
     done
   fi
   printf '%s' "$children" | jq -sc --arg status "$status" --arg cwd "$cwd" --arg log "${log:--}" \
@@ -335,7 +334,7 @@ urgent() {
   printf '%s\n' "$1" | jq -R -n -e --argjson leads "$leads" '
     [inputs | split("\t") | {kind: .[0], target: .[1], detail: (.[2] // "")}]
     | any(.[];
-        (.kind | IN("new", "finished", "checkpoint", "gone"))
+        (.kind | IN("new", "finished", "gone"))
         or (.detail | endswith("-> waiting"))
         or ((.target as $t | $leads | index($t)) != null
             and (.kind == "ended"

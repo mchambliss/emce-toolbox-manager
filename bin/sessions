@@ -76,16 +76,13 @@ missing_self() {
 
 # claude_subagents <session id> <log>
 claude_subagents() {
-  local f meta id finished status
+  local f meta id status
   for f in "${2%.jsonl}"/subagents/agent-*.jsonl; do
     [ -f "$f" ] || continue
     meta="${f%.jsonl}.meta.json"
-    finished=$(jq -r '.finished // false' "$meta" 2> /dev/null)
-    if [ "$finished" = true ]; then
+    status=$(claude_child_status "$meta" "$f")
+    if [ "$status" != busy ]; then
       [ "$since" -gt 0 ] && [ "$(mtime_epoch "$f")" -ge "$cutoff" ] || continue
-      status=finished
-    else
-      status=busy
     fi
     id=$(basename "$f" .jsonl)
     record claude "${id#agent-}" "$1" "$(jq -r '.agentType // "-"' "$meta" 2> /dev/null)" "$status" \
@@ -145,14 +142,16 @@ read_agy() {
       times+="$id"$'\t'"$(mtime_epoch "$log")"$NL
     fi
   done <<< "$(printf '%s' "$rows" | jq -r '.[] | select(.lm == null) | [.id, .log] | join("\u001f")')"
-  # Busy rows, rows changed within the window, and their parents. Last activity
-  # comes from the log.
+  # Busy rows, rows changed within the window, and all that started them. Last
+  # activity comes from the log.
   rows=$(printf '%s' "$rows" | jq -r --argjson since "$since" --argjson cutoff "$cutoff" --arg times "$times" '
     ($times | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1] | tonumber)}) | from_entries) as $t
     | map(if .lm == null then .lm = ($t[.id] // 0) else . end)
     | . as $all
     | (map(select(.status == "busy" or ($since > 0 and .lm >= $cutoff))) | map(.id)) as $hit
-    | ($all | map(select(.parent != "-" and (.id as $i | $hit | index($i)))) | map(.parent)) as $up
+    | ($all | map({key: .id, value: .parent}) | from_entries) as $parent
+    | def above: $parent[.] // "-" | select(. != "-") | ., above;
+    ($hit | map(above)) as $up
     | $all[] | select(.id as $i | ($hit + $up) | index($i))
     | [.harness, .id, .parent, .role, .status, .folder, .title, .log] | join("\u001f")')
   [ -n "$rows" ] || return 0
@@ -179,13 +178,14 @@ printf '%s' "$records" | jq -s -r --arg self "$SELF" '
   def mine: .folder == $self or (.folder | startswith($self + "/"));
   def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/") or test("/\\.[^/]+\\.[A-Za-z0-9]{6}(/|$)"))
     and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
-  (map(select(mine or scratch) | .id)) as $out
-  | map(select((mine or scratch | not) and ((.parent as $p | $out | index($p)) | not))) as $rows
+  def below($all; $p): ($all | map(select(.parent == $p)))[] | ., below($all; .id);
+  . as $all
+  | (map(select(mine or scratch) | .id, below($all; .id).id)) as $out
+  | map(select(.id as $i | $out | index($i) | not)) as $rows
   | ($rows | map(.id)) as $ids
-  | def below($p): ($rows | map(select(.parent == $p)))[] | ., below(.id);
-  "harness\tid\trole\tstatus\tchildren\tlast activity\tfolder\ttitle\tlog",
+  | "harness\tid\trole\tstatus\tchildren\tlast activity\tfolder\ttitle\tlog",
   (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
-    | [below(.id)] as $kids
+    | [below($rows; .id)] as $kids
     | ($kids | map(select(.status == "busy")) | length) as $busy
     | [.harness, .id, .role, .status, "\($kids | length)\(if $busy > 0 then ", \($busy) busy" else "" end)",
        .last, .folder, .title, .log]
