@@ -122,15 +122,53 @@ count_of() {
   printf '%s' "${n:-0}"
 }
 
+# leads_start: when the run's first lead started, or nothing when any lead's
+# start is unknown.
+leads_start() {
+  local t log at all=""
+  while IFS= read -r t; do
+    case "$t" in
+      claude:*) log=$(claude_log "${t#claude:}") ;;
+      agy:*) log=$(agy_log "$(jq -r --arg id "${t#agy:}" 'map(select(.id == $id)) | .[0].log // "-"' "$SNAP/rows.json")") ;;
+      *) continue ;;
+    esac
+    at=$(log_start "$log")
+    [ "$at" != - ] || return 0
+    all+="$at$NL"
+  done <<< "$(printf '%s' "$leads" | jq -r '.[]')"
+  printf '%s' "$all" | sort | head -n 1
+}
+
+# earlier_build <.toolbox folder> <names>: succeeds when every file in the
+# folder is older than the run's first lead, and none of <names>, the builds
+# in worktrees, is the folder's build or one of its waves or streams.
+earlier_build() {
+  local f name
+  [ -n "$started" ] || return 1
+  while IFS= read -r name; do
+    case "$name" in "$(basename "$1")" | "$(basename "$1")"-*) return 1 ;; esac
+  done <<< "$2"
+  for f in "$1"/*; do
+    [ ! -f "$f" ] || [[ "$(mtime_iso "$f")" < "$started" ]] || return 1
+  done
+}
+
 # snap_tree <main checkout>: the tree's worktrees, each with its last commit,
 # ledger lengths, ledgers with a Finished: line, files under docs/, and the
 # reviewer ids in its ledger folders. Copies changed .toolbox files into
-# evidence/ on the way. Fails when git lists no worktree.
+# evidence/ on the way. Skips an earlier build's folder in the main checkout,
+# its files and reviewers both. Fails when git lists no worktree.
 snap_tree() {
-  local path=$1 wt wts main json="" head ledgers finished docs ids f rel dst
+  local path=$1 wt wts main builds="" json="" head ledgers finished docs ids d f rel dst
   wts=$(git --no-optional-locks -C "$path" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
   [ -n "$wts" ] || return 1
   main=${wts%%"$NL"*}
+  while IFS= read -r wt; do
+    [ "$wt" != "$main" ] || continue
+    for d in "$wt" "$wt"/.toolbox/*/; do
+      [ ! -d "$d" ] || builds+="$(basename "$d")$NL"
+    done
+  done <<< "$wts"
   while IFS= read -r wt; do
     [ -n "$wt" ] && [ -d "$wt" ] || continue
     head=$(git --no-optional-locks -C "$wt" rev-parse HEAD 2> /dev/null)
@@ -140,18 +178,22 @@ snap_tree() {
       ledgers+="${f#"$wt"/}"$'\t'"$(lines_of "$f")"$NL
       ! grep -q '^Finished:' "$f" 2> /dev/null || finished+="${f#"$wt"/}"$NL
     done
-    for f in "$wt"/.toolbox/*/*; do
-      [ -f "$f" ] || continue
-      rel=${f#"$wt"/.toolbox/}
-      dst="$run/evidence/$(basename "$wt")/$rel"
-      if ! cmp -s "$f" "$dst"; then
-        mkdir -p "$(dirname "$dst")" && cp "$f" "$dst"
-      fi
-      case "$(basename "$f")" in
-        outside-*.json)
-          ids+=$(jq -r '(.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)' "$f" 2> /dev/null)$NL
-          ;;
-      esac
+    for d in "$wt"/.toolbox/*; do
+      [ -d "$d" ] || continue
+      if [ "$wt" = "$main" ] && earlier_build "$d" "$builds"; then continue; fi
+      for f in "$d"/*; do
+        [ -f "$f" ] || continue
+        rel=${f#"$wt"/.toolbox/}
+        dst="$run/evidence/$(basename "$wt")/$rel"
+        if ! cmp -s "$f" "$dst"; then
+          mkdir -p "$(dirname "$dst")" && cp "$f" "$dst"
+        fi
+        case "$(basename "$f")" in
+          outside-*.json)
+            ids+=$(jq -r '(.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)' "$f" 2> /dev/null)$NL
+            ;;
+        esac
+      done
     done
     while IFS= read -r f; do
       [ -n "$f" ] || continue
@@ -227,6 +269,7 @@ snapshot() {
   local t joined entry
   claude_live 2> "$SNAP/claude.err" | jq -sc . > "$SNAP/live.json"
   agy_rows "$SNAP" > "$SNAP/rows.json" 2> "$SNAP/agy.err"
+  [ -n "$started" ] || started=$(leads_start)
   : > "$SNAP/trees"
   : > "$SNAP/tree.err"
   while IFS= read -r t; do
@@ -435,6 +478,7 @@ finish() {
 
 # Events are measured against the state at start, so a batch reports their sum.
 start=$(date +%s)
+started=""
 first=""
 joined_all=""
 while :; do

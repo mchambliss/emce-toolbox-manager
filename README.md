@@ -62,6 +62,7 @@ folder instead of `~/.claude`, so mount that folder in the rules above.
 | `bin/sessions` | Lists sessions in both harnesses |
 | `bin/watch` | Waits for events in a build, then reports what's new |
 | `bin/digest` | Summarizes one session's log |
+| `bin/show` | Prints a log's entries at the positions `digest` names |
 | `bin/keep` | Copies a run's logs into the run folder, before the harness deletes them |
 | `bin/lib.sh` | Code the scripts share |
 | `local.md` | Where your clone of the plugin's repo is. Git ignores it |

@@ -1,0 +1,127 @@
+#!/bin/bash
+# show <log> <position>... [--full]: prints the entries at these positions of a
+# Claude Code or Antigravity session log. A position is a line number, as digest
+# prints it, or a range such as 180-190. Shortens fields over 2000 characters
+# and entries over 10000, and stops before an entry that would take the output
+# past that, marking each cut with "…", unless --full.
+
+set -u
+
+FIELD=2000
+# Antigravity cuts a long command result in the middle.
+LIMIT=10000
+
+fail() {
+  printf 'fail %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  fail 'usage: show <log> <position>... [--full]'
+}
+
+# A quoted string, not a here-document: bash 3.2 writes those to $TMPDIR, which
+# a sandbox may hide.
+# shellcheck disable=SC2016
+PROG='
+def cut($max): if $max > 0 and length > $max
+  then .[0:$max * 3 / 4] + "\n… \(length - $max) more characters …\n" + .[length - $max / 4:] else . end;
+def indent: split("\n") | map("  " + .) | join("\n");
+def field($label):
+  select(. != null) | (if type == "string" then . else tojson end)
+  | split("\r") | join("") | until(endswith("\n") | not; rtrimstr("\n"))
+  | select(length > 0) | cut($field)
+  | if contains("\n") then "\($label):\n\(indent)" else "\($label): \(.)" end;
+def fields: to_entries[] | .key as $k | .value | field($k);
+def call($name; $args):
+  "call \($name)", ($args | select(. != null) | if type == "object" then fields else field("args") end | indent);
+
+def agy: {
+  head: [.created_at, .source, .type, .status, .model],
+  body: [
+    (.thinking // empty | field("thinking")),
+    (.content // empty | field("content")),
+    (.error // empty | field("error")),
+    ((.tool_calls // [])[] | call(.name; .args)),
+    (del(.step_index, .created_at, .source, .type, .status, .model, .thinking, .content, .error, .tool_calls,
+      .input_tokens, .output_tokens, .cache_read_tokens) | fields)
+  ]};
+
+def result_text:
+  if type == "array" then map(.text? // "[\(.type? // "?")]") | join("\n") else . // "" end;
+def block:
+  if type != "object" then field("text")
+  elif .type == "text" then .text | field("text")
+  elif .type == "thinking" then .thinking | field("thinking")
+  elif .type == "tool_use" then call(.name; .input)
+  elif .type == "tool_result" then
+    (if .is_error == true then "result (error)" else "result" end) as $label | .content | result_text | field($label)
+  else "[\(.type // "?")]" end;
+def claude: {
+  head: [.timestamp, .type, (.subtype // .attachment.type?), .message.model?, (.origin.kind? // .attachment.origin.kind?)],
+  body: [
+    if (.message | type) == "object" and .message.content != null then .message.content | if type == "array" then .[] else . end | block
+    else
+      (.attachment? | objects | del(.type) | fields),
+      (del(.attachment, .type, .subtype, .timestamp, .uuid, .parentUuid, .sessionId, .version, .cwd, .gitBranch,
+        .userType, .entrypoint, .isSidechain, .dataFlowOn) | fields)
+    end
+  ]};
+
+[inputs
+  | index("\t") as $t
+  | .[0:$t] as $n
+  | .[$t + 1:] as $line
+  | (try ($line | fromjson | if .step_index != null then agy else claude end)
+      catch {head: ["not an entry this reads"], body: [$line | field("line")]})
+  | {n: $n, text: (["[\($n)] \(.head | map(select(. != null and . != "")) | join(" "))"]
+      + (if .body == [] then ["  (empty)"] else .body | map(indent) end) | join("\n") | cut($limit))}]
+| . as $all
+| (reduce .[] as $e ({size: 0, count: 0, open: true};
+    .size += ($e.text | utf8bytelength) + 1
+    | .open = (.open and ($limit == 0 or .count == 0 or .size <= $limit))
+    | if .open then .count += 1 else . end)) as $shown
+| ($all[0:$shown.count][] | .text),
+  ($all[$shown.count:] | select(length > 0) | "… \(length) more entries, from [\(.[0].n)]")
+'
+
+log="" ranges="" full=no
+for arg; do
+  case "$arg" in
+    --full) full=yes ;;
+    -*) usage ;;
+    *)
+      if [ -z "$log" ]; then
+        log=$arg
+        [ -f "$log" ] && [ -r "$log" ] || fail "cannot read $log"
+        # wc counts newlines, so a half-written last line is left out.
+        total=$(wc -l < "$log" | tr -d ' ')
+        continue
+      fi
+      first=${arg%-*} last=${arg#*-}
+      case "$first" in '' | *[!0-9]*) usage ;; esac
+      case "$last" in '' | *[!0-9]*) usage ;; esac
+      [ "$first" -ge 1 ] && [ "$last" -ge "$first" ] || usage
+      [ "$first" -le "$total" ] || fail "no position $first: the log has $total entries"
+      [ "$last" -le "$total" ] || last=$total
+      ranges+="$first-$last "
+      ;;
+  esac
+done
+[ -n "$ranges" ] || usage
+command -v jq > /dev/null 2>&1 || fail 'jq not installed'
+[ "$full" = no ] || { FIELD=0 LIMIT=0; }
+
+LC_ALL=C awk -v ranges="$ranges" '
+  BEGIN {
+    n = split(ranges, range, " ")
+    for (i = 1; i <= n; i++) {
+      split(range[i], ends, "-")
+      first[i] = ends[1] + 0
+      last[i] = ends[2] + 0
+      if (last[i] > end) end = last[i]
+    }
+  }
+  { for (i = 1; i <= n; i++) if (NR >= first[i] && NR <= last[i]) { print NR "\t" $0; break } }
+  NR >= end { exit }' "$log" \
+  | jq -R -n -r --argjson field "$FIELD" --argjson limit "$LIMIT" "$PROG" || fail "cannot read entries of $log"

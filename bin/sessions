@@ -1,8 +1,10 @@
 #!/bin/bash
-# sessions [--since <hours>]: lists Claude Code and Antigravity sessions, one
-# tab-separated line each after a header. Children, such as subagents and
-# streams, are counted on their top session's line, not listed. Running
-# sessions only, unless --since adds those active within <hours>. Leaves out
+# sessions [--since <hours>] [--folder <path or text>]: lists Claude Code and
+# Antigravity sessions, one tab-separated line each after a header. Children,
+# such as subagents and streams, are counted on their top session's line, not
+# listed. Running sessions only, unless --since adds those active within
+# <hours>. --folder keeps sessions whose folder, or a child's, is <path> or
+# under it, or contains <text>, ignoring case. Times are UTC. Leaves out
 # sessions in this repo (the manager's own), and test runs in temp folders, or
 # in hidden ones made by mktemp such as ~/.name.AbC123: ended Claude sessions
 # and idle Antigravity ones. Prints "warn" lines on stderr when this session is
@@ -21,16 +23,21 @@ fail_line() {
 }
 
 usage() {
-  fail_line 'usage: sessions [--since <hours>]'
+  fail_line 'usage: sessions [--since <hours>] [--folder <path or text>]'
   exit 1
 }
 
-since=0
+since=0 folder=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --since)
       [ "$#" -ge 2 ] || usage
       since=$2
+      shift 2
+      ;;
+    --folder)
+      [ "$#" -ge 2 ] && [ -n "${2%/}" ] || usage
+      folder=${2%/}
       shift 2
       ;;
     *) usage ;;
@@ -57,7 +64,8 @@ read_any=no
 # record <harness> <id> <parent> <role> <status> <last> <folder> <title> <log>
 record() {
   records+=$(jq -nc --arg harness "$1" --arg id "$2" --arg parent "$3" --arg role "$4" \
-    --arg status "$5" --arg last "$6" --arg folder "$7" --arg title "$8" --arg log "$9" \
+    --arg status "$5" --arg started "$(log_start "$9")" --arg last "$6" --arg folder "$7" \
+    --arg title "$8" --arg log "$9" \
     '$ARGS.named')$NL
 }
 
@@ -173,20 +181,23 @@ if [ "$read_any" != yes ]; then
   exit 1
 fi
 
-printf '%s' "$records" | jq -s -r --arg self "$SELF" '
+printf '%s' "$records" | jq -s -r --arg self "$SELF" --arg want "$folder" '
   def clean: tostring | gsub("[\t\n\r]"; " ");
   def mine: .folder == $self or (.folder | startswith($self + "/"));
   def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/") or test("/\\.[^/]+\\.[A-Za-z0-9]{6}(/|$)"))
     and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
+  def wanted: $want == "" or (if $want | startswith("/") then .folder == $want or (.folder | startswith($want + "/"))
+    else .folder | ascii_downcase | contains($want | ascii_downcase) end);
   def below($all; $p): ($all | map(select(.parent == $p)))[] | ., below($all; .id);
   . as $all
   | (map(select(mine or scratch) | .id, below($all; .id).id)) as $out
   | map(select(.id as $i | $out | index($i) | not)) as $rows
   | ($rows | map(.id)) as $ids
-  | "harness\tid\trole\tstatus\tchildren\tlast activity\tfolder\ttitle\tlog",
+  | "harness\tid\trole\tstatus\tchildren\tstarted\tlast activity\tfolder\ttitle\tlog",
   (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
     | [below($rows; .id)] as $kids
+    | select(any(., $kids[]; wanted))
     | ($kids | map(select(.status == "busy")) | length) as $busy
     | [.harness, .id, .role, .status, "\($kids | length)\(if $busy > 0 then ", \($busy) busy" else "" end)",
-       .last, .folder, .title, .log]
+       .started, .last, .folder, .title, .log]
     | map(clean) | join("\t"))'

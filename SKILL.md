@@ -47,12 +47,17 @@ or run its scripts. Read its files only as source.
 
 ## 1. Choose the builds
 
+When the owner names the build, or asks about one right away, don't wait on a menu:
+find it yourself, start the watch, and answer as section 7 says, in the same turn.
+
 Offer first to resume an unfinished run: a folder in `<repo>/runs/` whose `notes.md`
 has no `Ended:` line and lists a build on 0.7.1 or later. Leave out one whose
 `watch.lock/pid` names a live process: another manager session has it.
 
-Otherwise run `<repo>/bin/sessions --since 24`. It prints tab-separated rows:
-harness, id, role, status, children, last activity, folder, title, log.
+Otherwise run `<repo>/bin/sessions --since 24`. When the project is known, add
+`--folder <its path, or part of it>`, since a harness can cut a long list. It prints
+tab-separated rows, with times in UTC: harness, id, role, status, children, started,
+last activity, folder, title, log.
 
 - Harness: `claude`, `agy` (Antigravity's desktop app) or `agy-cli` (its CLI).
 - Status: `busy`, `idle`, `waiting` (Claude, blocked on the owner), `ended`
@@ -83,11 +88,11 @@ build's lead loaded:
   plugin is in `~/.gemini/config/plugins/emce-toolbox`. Its `plugin.json` has the
   version, and the newest line of
   `git --no-optional-locks -C <that folder> reflog --date=iso` says when that was
-  installed.
-  - Installed before the session's first step: the session loaded it.
+  installed. Compare it with the row's `started`, minding the time zones.
+  - Installed before the session started: the session loaded it.
   - Installed later: the session started on an earlier one, likely the last release
-    before its first step. Section 3 says how to list them. Say in `notes.md` that
-    it's a guess. What the session read after the install came from the new version.
+    before that. Section 3 says how to list them. Say in `notes.md` that it's a
+    guess. What the session read after the install came from the new version.
 
 If neither shows a version, the build may run a checkout of the plugin, or none: ask
 the owner. If the version is older than 0.7.1, say so and don't watch that build.
@@ -162,8 +167,9 @@ What it prints stops at 120 lines or 10 KB, with the leads' digests before their
 children's, and says how many lines more are in `wakes.md`.
 
 The watch keeps its own state, so later watches need only `--run`. It copies each
-build's `.toolbox/` files into `evidence/`, and from then on watches sessions that
-join a build, such as outside reviewers and Claude streams.
+build's `.toolbox/` files into `evidence/`, but not those earlier builds left in the
+main checkout. From then on it also watches sessions that join a build, such as
+outside reviewers and Claude streams.
 
 - **On each wake,** read the report, add what matters to `notes.md`, then start the
   watch again. Keep a quiet wake under five tool calls. Section 6 says when to speak.
@@ -180,12 +186,16 @@ join a build, such as outside reviewers and Claude streams.
 | Neither a report nor `timeout`: the harness or a signal stopped it | Start it again, unless you stopped it to end the run |
 | `fail already watching`, with a process id | If you didn't start that process, another session may own the run. Tell the owner, and stop it only on their word |
 | `fail agy`, `fail tree:` or `warn claude`: something couldn't be read on that poll, and its targets kept their last state | Note it. If it repeats on every wake, tell the owner |
-| `warn` in a digest: the log's format may have changed, so a section may be empty for the wrong reason | Check the raw log at a position the digest names, and tell the owner at the next milestone |
+| `warn` in a digest: the log's format may have changed, so a section may be empty for the wrong reason | Check the log with `bin/show` at a position the digest names, and tell the owner at the next milestone |
 
-To look closer, run `<repo>/bin/digest <log> --from <position>`, and open raw log
-entries only at the positions it names. Add `--to <position>` to stop at a point,
-such as the end of a wave, and `--all` to lift its caps of 25 items a section and
-150 lines. Don't write your own parsers for the logs.
+To look closer, run `<repo>/bin/digest <log> --from <position>`. Add
+`--to <position>` to stop at a point, such as the end of a wave, and `--all` to lift
+its caps of 25 items a section and 150 lines.
+
+Open log entries only at the positions it names, with
+`<repo>/bin/show <log> <position>...`. It takes ranges too, such as `180-190`, and
+`--full` lifts its caps. Positions count from 1, so an Antigravity entry's
+`step_index` is one less. Don't write your own parsers for the logs.
 
 ## 5. Judge
 

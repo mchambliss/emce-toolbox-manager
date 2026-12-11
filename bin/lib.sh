@@ -12,6 +12,14 @@ mtime_epoch() {
   date -r "$1" +%s 2> /dev/null || printf '0'
 }
 
+# log_start <log>: when the log's first entry with a time was written, or "-".
+log_start() {
+  local at=""
+  [ -f "$1" ] && at=$(head -n 100 "$1" 2> /dev/null | jq -R -n -r 'first(inputs | fromjson? | objects
+    | (.timestamp // .created_at) | strings | sub("\\.[0-9]+Z$"; "Z") | select(test("^[0-9-]+T[0-9:]+Z$")))' 2> /dev/null)
+  printf '%s\n' "${at:--}"
+}
+
 # self_dir: the main checkout of this repo, whose sessions are the manager's own.
 self_dir() {
   local common
