@@ -170,5 +170,5 @@ plugin_scripts() {
     names+="$(basename "$f")"$'\n'
   done
   names=$(printf '%s' "$names" | sort -u | paste -sd '|' -)
-  printf '%s\n' "${names:-agy-review|build-status|claude-review|codex-review|review-check|review-prep}"
+  printf '%s\n' "${names:-agy-review|build-status|claude-review|review-check|review-prep}"
 }

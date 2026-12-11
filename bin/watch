@@ -8,10 +8,11 @@
 # seconds. Prints at most 120 lines or 10 KB of the report; wakes.md gets all.
 #
 # It exits at once on a milestone-class event: first sight of a target, a
-# Finished: ledger line, a checkpoint, a worktree gone, a session waiting on the
-# owner, a lead that ended, or an Antigravity lead that stopped. Other events
-# are gathered for up to --batch minutes (10), then reported together. With no
-# event, it prints "timeout" after --timeout minutes (30).
+# Finished: ledger line, a checkpoint in the main checkout, a worktree gone, a
+# session waiting on the owner, a lead that ended, or an Antigravity lead that
+# stopped. Other events are gathered for up to --batch minutes (10), then
+# reported together. With no event, it prints "timeout" after --timeout minutes
+# (30).
 
 set -u
 
@@ -127,9 +128,10 @@ count_of() {
 # reviewer ids in its ledger folders. Copies changed .toolbox files into
 # evidence/ on the way. Fails when git lists no worktree.
 snap_tree() {
-  local path=$1 wt wts json="" head ledgers finished docs ids f rel dst
+  local path=$1 wt wts main json="" head ledgers finished docs ids f rel dst
   wts=$(git --no-optional-locks -C "$path" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
   [ -n "$wts" ] || return 1
+  main=${wts%%"$NL"*}
   while IFS= read -r wt; do
     [ -n "$wt" ] && [ -d "$wt" ] || continue
     head=$(git --no-optional-locks -C "$wt" rev-parse HEAD 2> /dev/null)
@@ -147,8 +149,9 @@ snap_tree() {
         mkdir -p "$(dirname "$dst")" && cp "$f" "$dst"
       fi
       case "$(basename "$f")" in
-        claude-*.json) ids+="claude:$(jq -r '.session_id // empty' "$f" 2> /dev/null)"$NL ;;
-        gemini-*.json) ids+="agy:$(jq -r '.conversation_id // empty' "$f" 2> /dev/null)"$NL ;;
+        outside-*.json)
+          ids+=$(jq -r '(.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)' "$f" 2> /dev/null)$NL
+          ;;
       esac
     done
     while IFS= read -r f; do
@@ -164,7 +167,8 @@ snap_tree() {
         docs: ($docs | pairs),
         ids: ($ids | split("\n") | map(select(test(":.+"))))}}')$NL
   done <<< "$wts"
-  printf '%s' "$json" | jq -sc --arg path "$path" '{kind: "tree", path: $path, worktrees: (add // {})}'
+  printf '%s' "$json" | jq -sc --arg path "$path" --arg main "$main" \
+    '{kind: "tree", path: $path, main: $main, worktrees: (add // {})}'
 }
 
 # snap_claude <session id>: status, log, its length and compactions, and the
@@ -305,7 +309,7 @@ events() {
                 (ledger_lines($wo; $wn)[] | {kind: "ledger", target: $k, detail: "\($w)/\(.)"}),
                 (finished($w; $wo; $wn) | {kind: "finished", target: $k, detail: .}),
                 (doc_changes($wo; $wn) as $d
-                  | ($d | map(select(startswith("docs/build/checkpoints/")))) as $cp
+                  | ($d | map(select($w == $n.main and startswith("docs/build/checkpoints/")))) as $cp
                   | (if ($cp | length) > 0 then {kind: "checkpoint", target: $k, detail: "\($w): \($cp | join(", "))"} else empty end),
                     (($d - $cp) | select(length > 0) | {kind: "docs", target: $k, detail: "\($w): \(join(", "))"}))
               end)
