@@ -43,11 +43,18 @@ def section($title; $items):
     (if $cap > 0 and ($items | length) > $cap then "  … \(($items | length) - $cap) more" else empty end)
   end;
 def byn: sort_by(.n) | map("[\(.n)] \(.s)");
-def scripts: "(^|[;&|(]\\s*|/bin/|bash \"?)(" + $names + ")\"?([\\s;&|)]|$)";
-def script_name: [match(scripts).captures[1].string][0] // "script";
+def scripts: "(^|[;&|(]\\s*)(bash )?\"?([^\\s\"]*/bin/)?(" + $names + ")\"?([\\s;&|)]|$)";
+def script_name: [match(scripts).captures[3].string][0] // "script";
 def script_result: [gsub("\r"; "") | splits("\n") | select(test("^(ok( |$)|fail |prompt=|range=)"))] | join("; ") | head200;
-def plugin_path: test("/emce-toolbox/");
-def plugin_rel: sub("^.*/emce-toolbox/([0-9][0-9.]*/)?"; "");
+# Where the plugin is installed, or built to try. Its source, or a project with
+# its name, is neither.
+def plugin_folder: "/plugins/(cache/[^/]+/)?emce-toolbox(/[0-9][0-9.]*)?(?![\\w.-])|/emce-toolbox/\\.build/[a-z-]+(?![\\w.-])";
+def plugin_path: test(plugin_folder);
+def plugin_rel: sub("^.*?(\(plugin_folder))/"; "");
+def shell_reads:
+  if plugin_path and test("(^|[;&|(\n]\\s*)(cat|head|tail|sed|nl|less)\\s")
+  then [scan("(?<![\\w.-])(?:(?:agents|contracts|harness|rules|skills|steps|templates)/[\\w*./-]+|rules|habits)\\.md(?!\\w)")] | unique | .[]
+  else empty end;
 def gaps($rows):
   [$rows[] | {n, t: .t} | select(.t != null)] as $ts
   | [range(1; $ts | length) as $i
@@ -98,6 +105,7 @@ def claude($all):
     plugin: ([
       ($uses[] | select(.name == "Skill") | {n, s: "skill \(.input.skill // "?")"}),
       ($uses[] | select(.name == "Read" and ((.input.file_path // "") | plugin_path)) | {n, s: "read \(.input.file_path | plugin_rel)"}),
+      ($uses[] | select(.name == "Bash") | .n as $n | (.input.command // "") | shell_reads | {n: $n, s: "read \(.)"}),
       # A call read before the window is listed again where its result lands.
       ($calls[] | select(.name == "Bash" and ((.input.command // "") | test(scripts)))
         | ($result[.id] // null) as $r
@@ -180,6 +188,7 @@ def agy($all):
     compactions: ([$steps[] | select(.e.type == "CHECKPOINT") | {n, s: (.e.created_at | epoch | iso)}] | byn),
     plugin: ([
       ($plans[] | .n as $n | (.e.tool_calls // [])[] | select(.name == "read_file" and ((.args.Path // "") | plugin_path)) | {n: $n, s: "read \(.args.Path | plugin_rel)"}),
+      ($plans[] | .n as $n | (.e.tool_calls // [])[] | select(.name == "run_command") | {args: (.args // {})} | cmd | shell_reads | {n: $n, s: "read \(.)"}),
       ($steps[] | select(.e.type == "GENERIC") | call_of as $c | select($c != null and $c.name == "run_command" and (($c | cmd) | test(scripts)))
         | {n, s: "ran \(($c | cmd) | script_name)\(if ((.e.content // "") | test("background task")) then " (background)" elif ((.e.content // "") | script_result | length) > 0 then ": " + ((.e.content // "") | script_result) else "" end)"})
     ] | byn),
