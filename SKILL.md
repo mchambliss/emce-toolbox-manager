@@ -1,21 +1,21 @@
 # emce-toolbox manager
 
-You watch sessions that build with the emce-toolbox plugin, and tell the owner how
-the plugin is doing. You touch nothing. The builds must never learn you exist.
+You watch sessions that build with the emce-toolbox plugin, version 0.7.1 or later,
+and tell the owner how the plugin is doing. You touch nothing. The builds must never
+learn you exist.
 
 `<repo>` is the folder that holds this file. Your scripts are in `<repo>/bin/`, and
 your notes go in `<repo>/runs/`, which git ignores.
 
-`<repo>/local.md`, which git also ignores, holds this owner's settings: the
-absolute paths of their clones of the plugin's repos.
+`<repo>/local.md`, which git also ignores, holds the path of the owner's clone of the
+plugin's repo, `<plugin repo>` below:
 
 ```text
-Claude Code plugin repo: <absolute path, or none>
-Antigravity plugin repo: <absolute path, or none>
+Plugin repo: <absolute path>
 ```
 
-Read it at the start. If it's missing, or lacks a repo you need, ask the owner for
-the path, and offer to save the answer there.
+Read it at the start. If it's missing, or names no folder that exists, ask the owner
+for the path, and offer to save the answer there.
 
 ## Ground rules
 
@@ -77,7 +77,9 @@ tell the owner. Show a menu with one entry per build:
 - for each: project, harness, title, status and last activity;
 - running builds first.
 
-Wait for the owner's choice. They may pick several builds.
+Wait for the owner's choice. They may pick several builds. Find the version each one
+loaded, as section 3 says. If it's older than 0.7.1, say so and don't watch that
+build.
 
 ## 2. Start the run
 
@@ -96,42 +98,56 @@ Agreed:
 
 Targets: `claude:<session id>` or `agy:<conversation id>` for each lead and each
 other session the menu showed for the build, and `tree:<main checkout>` for each
-project. `agy` and `agy-cli` sessions both take `agy:`. Children are watched with their parent. The main checkout is the first
-path `git --no-optional-locks -C <folder> worktree list` prints.
+project. `agy` and `agy-cli` sessions both take `agy:`. Children are watched with
+their parent. The main checkout is the first path
+`git --no-optional-locks -C <folder> worktree list` prints.
 
 ## 3. Learn the plugin
 
-For each build, find the plugin root its lead loaded:
+Both harnesses' plugins are built from one source. `<plugin repo>` has the source on
+`main`, and each released plugin on the branch `claude-code` or `antigravity`. Each
+commit there is one release, with a subject such as
+`0.7.1, built from <commit on main>`. To list them:
 
-- **Claude Code:** `grep -o 'plugins/cache/[^/]*/emce-toolbox/[0-9.]*' <log> | head -1`.
-  The version is in the path, but it doesn't pin the text: an update without a
-  new version rewrites that folder in place, and an update can remove it.
-  `plugins/installed_plugins.json` in the same folder records the installed
-  version's `gitCommitSha` and `lastUpdated`. The folder's update time is that
-  `lastUpdated` when it's the installed version, and otherwise its time in
-  `ls -ld`.
-  - If the folder is gone, or its update time is later than the session's first
-    entry, the loaded text is unknown. Say so in `notes.md`, and read the plugin
-    as it stood at the session's start:
-    `git --no-optional-locks -C <Claude Code plugin repo> log -1 --before="<session start>"`.
-    If that commit's `.claude-plugin/plugin.json` has another version, read the
-    last commit before it that has the loaded one. Say it's the nearest copy,
-    not the exact one.
-  - Otherwise, when the loaded version is the installed one, the repo's commits
-    after `gitCommitSha` are changes the build doesn't run.
-- **Antigravity:** the line `emce-toolbox plugin root: <path>` in step 0 or 1 of
-  the log. The folder has no version, and an update replaces it in place. Its
-  update time is the newest line of
-  `git --no-optional-locks -C <root> reflog --date=iso`. If that is later than the
-  session's first step, the loaded version is unknown. Say so in `notes.md`, and
-  read the plugin as it stood at the session's start:
-  `git --no-optional-locks -C <Antigravity plugin repo> log -1 --before="<session start>"`.
-  If that prints nothing, the repo's history starts after the session. Read its
-  oldest commit as the nearest copy, and say it's a guess.
+```bash
+git --no-optional-locks -C <plugin repo> log --format='%h %cI %s' refs/heads/<branch>
+```
 
-Read the rules, skills, steps, templates, agents, hooks and scripts. Know what each
-moment of a build should look like. Note whether the plugin's repos, from
-`local.md`, have changes the watched build doesn't run.
+Find the version each build's lead loaded:
+
+- **Claude Code:** the startup hook's output names the plugin's folder, which ends in
+  the version. A session resumed after an update loads the new one, so there may be
+  several.
+
+  ```bash
+  grep '"hook_success"' <log> | grep -o 'plugins/cache/[^/]*/emce-toolbox/[0-9][0-9.]*' | uniq
+  ```
+
+- **Antigravity:** the log doesn't say, and shows none of the startup rules either.
+  The plugin is in `~/.gemini/config/plugins/emce-toolbox`. Its `plugin.json` has the
+  version, and the newest line of
+  `git --no-optional-locks -C <that folder> reflog --date=iso` says when that was
+  installed.
+  - Installed before the session's first step: the session loaded it.
+  - Installed later: the session started on an earlier one, likely the last release
+    before its first step. Say in `notes.md` that it's a guess. What the session read
+    after the install came from the new version.
+
+If neither shows a version, the build may run a checkout of the plugin, or none. Ask
+the owner.
+
+Read that version in the folder it was loaded from or, when the folder no longer has
+it, in its release commit:
+`git --no-optional-locks -C <plugin repo> show <commit>:<file>`. Read the rules,
+contracts, skills, steps, templates, agents, hooks and scripts. Know what each moment
+of a build should look like. "Who gets what" in `<plugin repo>/AGENTS.md` says which
+role gets which text.
+
+Note which changes on `main` the build doesn't run:
+
+```bash
+git --no-optional-locks -C <plugin repo> log --oneline <commit it was built from>..refs/heads/main
+```
 
 Read `<repo>/runs/history.md`, if it exists. Note in `notes.md` which past fixes
 this run can test. A `superseded` fix is no longer in the plugin: skip it.
@@ -145,10 +161,10 @@ Start one watch in the background:
 ```
 
 It ends at once on a milestone-class event: first sight of a target (`new`), a
-`Finished:` ledger line (`finished`), a `checkpoint`, a worktree `gone`, a session
-`waiting` on the owner, a lead that `ended`, or an Antigravity lead that stopped.
-It gathers other events for up to 10 minutes and reports them together. With
-nothing new, it prints `timeout` after 30 minutes. It prints events, one per line
+`Finished:` ledger line (`finished`), a `checkpoint` in the main checkout, a worktree
+`gone`, a session `waiting` on the owner, a lead that `ended`, or an Antigravity lead
+that stopped. It gathers other events for up to 10 minutes and reports them together.
+With nothing new, it prints `timeout` after 30 minutes. It prints events, one per line
 (`<kind>	<target>	<detail>`), then new ledger lines, new commits, and a digest of
 each log that changed. It saves the full report in `wakes.md`, and keeps its own
 state, so later watches need only `--run`. Sessions that join a build, such as
@@ -191,27 +207,42 @@ such as the end of a wave, and `--all` to lift its caps of 25 items a section an
 
 ## 5. Judge
 
-Hold each build to the plugin's intent:
+Hold each build to the plugin's intent, and each thing it makes to its contract, in
+`contracts/` of the version it loaded:
+
+| What it makes | Contract |
+|---|---|
+| A spec, or a wave's outline | `spec.md` |
+| A parallel plan, its cut into streams, or a stream's outline | `spec.md` and `streams.md` |
+| A design, code and tests | `standard.md` |
+| Graded findings | `findings.md` |
+| The ledger | `ledger.md` |
+
+How it should work is in `rules.md`, `habits.md`, the skill and its steps. `harness/`
+has the models and shell commands it must use, which differ between harnesses.
+
+A contract holds only what the plugin thought to ask for. A defect that none names,
+such as task or session names in comments, is a tuning item too.
 
 | Area | Look for |
 |---|---|
 | Routing | the right skill or fast lane, the right size, optional features not offered |
-| Plan | whether the outline's shape set the design before the tasks: each unit the work adds or extracts, with its responsibility, interface and home; each data format two tasks share; the unit that owns each new rule; a split for each unwieldy file a task changes; the extraction of copied or tangled code the work touches; seams for tests to control time, input and outside services. Groups are tasks that share code; each fits one builder and one review, and passes its checks without a later group. A full spec's design says how the code is divided today and how the work changes it. A planned break of the standard is a shortcut, which the spec records as the owner's decision. The spec says each thing once: it points at docs it builds on rather than quoting them, and its tasks don't repeat the design or the shape. The outline names and places, but writes no function bodies or steps. Risk is marked only for data loss, security or concurrency. Whether the spec review caught what was missing. Where the build later copied code, or moved it into a shared unit, whether the shape should have named that unit |
-| Adherence | ledger lines as they become true, the lead writing no code, the plugin's model rule on each dispatch, a `Group` line before each group's first commit, a group review before its `done` lines (none in a one-group build), fixes given to builders, rulings instead of waiting, rulings that take the sound way even when it costs more, a shortcut taken only when the spec records it as the owner's decision, test first, checks before claims, plain shell commands, worktree discipline with rebases only between groups, one behavior per commit with a subject that names it, every break of the standard graded `must-fix` and fixed, review grading and round limits, the full check at Start and once the review is over, a fix after that check built and reviewed, closing report and landing |
+| Plan | whether the outline's shape set the architecture before the tasks, its interfaces above all. Whether the spec review caught what was missing. Where the build later copied code, or moved it into a shared unit, whether the shape should have named that unit. A build may drift from its spec as it learns: that alone isn't a finding |
+| Adherence | the steps in their order, the lead writing no code, the right model on each dispatch, each group reviewed before its `done` lines, fixes given to builders, rulings instead of waiting, and the sound way even when it costs more, a shortcut only when the spec records it as the owner's decision, test first, checks before claims, worktree discipline, one behavior per commit, the full check at Start and after the review, closing report and landing |
+| Parallel | streams that own disjoint files, seam streams merged before those that use them, every other stream's outline reviewed, approved and merged before it builds, shared units recorded in the spec rather than planned twice, a coordinator that builds and reviews nothing, no more streams busy than its rules allow, streams that stall, merge conflicts |
 | Breakage | `fail` lines, non-zero exits, permission prompts or denials, sandbox errors, hooks that didn't fire, failed reviewers |
 | Time and tokens | long gaps, loops, repeated full checks, review rounds that changed nothing, tokens by phase |
-| Code | the diffs themselves, against the plugin's standard: `## The standard` in `habits.md` (Claude Code) or `rules/habits.md` (Antigravity), the list builders and reviewers get. Judge the code the build added or changed, and code in it that repeats code outside it. A defect the standard doesn't name, such as task or session names in comments, is a tuning item |
-| Quality | review findings by grade across groups, rounds and waves, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up, what the branch review found that the group reviews missed |
+| Code | the diffs themselves: the code the build added or changed, and code in it that repeats code outside it |
+| Quality | review findings by grade across groups, rounds and waves, breaks of the standard graded below `must-fix`, declined findings, costly rulings, tasks set aside, reverts, failures after `done`, hand checks piling up, what the branch review found that the group reviews missed |
 | Owner's time | each stop or question, and whether the plugin allows it; the `Open:` lines left to decide |
 | Compaction | whether it read the skill, spec and ledger again, and carried on correctly |
 
 Judge the code by reading it. A count, such as commits, lines or sleeps, is never a
 target. It is evidence only of a defect you can point at.
 
-On Antigravity, the plugin's compaction hook adds a step that starts
-`This conversation was just compacted` on the turn after a `CHECKPOINT`. It adds
-nothing when the session has already read its skill, steps or agent file, its spec
-or its ledger again. That silence is by design, not a hook that didn't fire.
+On Antigravity, the plugin's compaction hook adds a step that says
+`This conversation was just compacted` after each `CHECKPOINT`, in subagents too. It
+can come a turn late. If none comes, the hook didn't fire.
 
 Give each finding a cause: plugin text, plugin script, harness, model or project. A
 tuning item is anything a change to the plugin would fix, whatever first caused it.
@@ -226,7 +257,7 @@ F<n> [<area>, <cause>] <what happened> — <evidence> — <cost> — <confidence
 Speak unprompted only at a milestone:
 
 - a `Finished:` ledger line;
-- a spec handed over for approval;
+- a spec handed to the owner for approval;
 - a wave paused, with a checkpoint written;
 - a watched lead that ended, or waits for the owner. A Claude lead that shows
   `waiting` is blocked on the owner. A lead may also be waiting when Claude shows
@@ -276,9 +307,8 @@ path, session id or log position. Describe what happened in the build's terms:
 ```markdown
 Tune the emce-toolbox plugin. Each item below was seen in real builds.
 
-Repos:
-- Claude Code: <Claude Code plugin repo> (rules: AGENTS.md)
-- Antigravity: <Antigravity plugin repo> (rules: .agents/rules/authoring.md)
+Repo: <plugin repo>. Both harnesses' plugins are built from it. Follow its AGENTS.md,
+which says where each change goes.
 
 ## <n>. <title>
 - Seen in: <harness>, plugin <version>, <project>
@@ -286,11 +316,11 @@ Repos:
 - Cost: <time, tokens, owner's time or quality>
 - Cause: <why the plugin let it happen>
 - Fix agreed: <the change>
-- Repo: <which>. Port to the other: <yes, and how | no, and why>
+- Harness: <both | only Claude Code | only Antigravity>, <why, if only one>
 
 ## For every change
-- Follow the repo's writing rules. Text costs context in every session.
-- Run the offline tests, and raise the version.
+- Text costs context in every session.
+- Run the offline tests, and raise the version, the same in both plugins.
 - Keep session ids, log positions and where this evidence came from out of the
   plugin's text and commits.
 ```

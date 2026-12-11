@@ -1,11 +1,9 @@
 # emce-toolbox manager
 
-A companion to the emce-toolbox plugin, for
-[Claude Code](https://github.com/mchambliss/emce-toolbox-claude) and
-[Antigravity](https://github.com/mchambliss/emce-toolbox-agy). It watches sessions
-that build with the plugin and gives evidence-based feedback on how the plugin is
-doing. When you agree what to change, it writes a prompt for a session that tunes
-the plugin.
+A companion to the [emce-toolbox](https://github.com/mchambliss/emce-toolbox) plugin,
+version 0.7.1 or later, for Claude Code and Antigravity. It watches sessions that
+build with the plugin and gives evidence-based feedback on how the plugin is doing.
+When you agree what to change, it writes a prompt for a session that tunes the plugin.
 
 It is not a plugin, and is never installed. Builds never see it: it reads their
 logs, commits and ledgers, and writes nothing outside this folder.
@@ -21,8 +19,8 @@ Read <path to this folder>/SKILL.md
 It lists the running sessions and asks which to watch. It speaks at milestones,
 such as a finished build, and whenever you ask.
 
-The first time, it asks where your clones of the plugin's repos are. It saves the
-answer in `local.md`, which git ignores.
+The first time, it asks where your clone of the plugin's repo is. It saves the answer
+in `local.md`, which git ignores.
 
 ## What each harness needs
 
@@ -42,7 +40,8 @@ read_file(<home>/.gemini)
 read_file(<a folder that holds the projects you watch>)
 ```
 
-Add the last rule once for each folder that holds a project you watch.
+Add the last rule once for each folder that holds a project you watch, or your clone
+of the plugin's repo.
 
 - **CLI:** add them under `permissions.allow` in
   `~/.gemini/antigravity-cli/settings.json`, or with `/permissions`.
@@ -65,7 +64,7 @@ folder instead of `~/.claude`, so mount that folder in the rules above.
 | `bin/digest` | Summarizes one session's log |
 | `bin/keep` | Copies a run's logs into the run folder, before the harness deletes them |
 | `bin/lib.sh` | Code the scripts share |
-| `local.md` | Your clones of the plugin's repos. Git ignores it |
+| `local.md` | Where your clone of the plugin's repo is. Git ignores it |
 | `runs/` | Notes, one folder per run, and `history.md` across runs. Git ignores it |
 
 ## Checks
