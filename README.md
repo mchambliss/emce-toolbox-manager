@@ -17,7 +17,8 @@ Read <path to this folder>/SKILL.md
 ```
 
 It lists the running sessions and asks which to watch. It speaks at milestones,
-such as a finished build, and whenever you ask.
+such as a finished build, and whenever you ask. It stops watching on its own once
+every build is finished and merged.
 
 The first time, it asks where your clone of the plugin's repo is. It saves the answer
 in `local.md`, which git ignores.

@@ -171,8 +171,9 @@ build's `.toolbox/` files into `evidence/`, but not those earlier builds left in
 main checkout. From then on it also watches sessions that join a build, such as
 outside reviewers and Claude streams.
 
-- **On each wake,** read the report, add what matters to `notes.md`, then start the
-  watch again. Keep a quiet wake under five tool calls. Section 6 says when to speak.
+- **On each wake,** read the report, and add what matters to `notes.md`. Then start
+  the watch again, unless the run is over, as section 10 says. Keep a quiet wake
+  under five tool calls. Section 6 says when to speak.
 - **The first report** covers everything so far, and can run long. Read its events
   and the lead's digest, then search `wakes.md` for `failed`, `plugin`,
   `compactions` and `gaps`, rather than reading it all. Tell the owner in one line
@@ -182,7 +183,7 @@ outside reviewers and Claude streams.
 
 | It prints | Do |
 |---|---|
-| `timeout`, after 30 minutes with no event | Start it again |
+| `timeout`, after 30 minutes with no event | Start it again, unless the run is over, as section 10 says |
 | Neither a report nor `timeout`: the harness or a signal stopped it | Start it again, unless you stopped it to end the run |
 | `fail already watching`, with a process id | If you didn't start that process, another session may own the run. Tell the owner, and stop it only on their word |
 | `fail agy`, `fail tree:` or `warn claude`: something couldn't be read on that poll, and its targets kept their last state | Note it. If it repeats on every wake, tell the owner |
@@ -256,7 +257,8 @@ Speak unprompted only at a milestone:
   `checkpoint` event alone isn't a pause, since checkpoints are written all through
   a wave;
 - a watched lead that ended, or waits for the owner. It waits when it shows
-  `waiting`, or shows `idle` and the digest's `last` line asks the owner something.
+  `waiting`, or shows `idle` and the digest's `last` line asks the owner something;
+- the end of the run.
 
 Until then, what you find waits in `notes.md`. If your harness needs a reply to end
 the turn, write only `Watching.` If it asks what you're doing, answer in one line.
@@ -320,6 +322,33 @@ out of the plugin's text and commits.
 
 ## 10. End
 
-On the owner's word, stop the watch with `kill <pid>`, using the process id in
-`<run folder>/watch.lock/pid`. Run `<repo>/bin/keep --run <run folder>`. Then add
-`Ended: <date>` to `notes.md`.
+End the run yourself when every build in it is over, or sooner on the owner's word.
+A build is over when all of these are true:
+
+- **It finished.** Its ledger has a `Finished:` line. In a parallel build, every
+  stream's does, and no wave is left. A session that keeps no ledger has told the
+  owner that its work is done.
+- **It landed.** Its branch is merged into the base branch, or the owner chose to
+  keep it unmerged. Work done on the base branch itself has nothing to merge.
+- **Its lead stopped.** It is `idle` or `ended`, with nothing left to do. A lead goes
+  on when, for example, the owner approved the next wave. An offer the owner hasn't
+  taken up, such as to push, isn't work left.
+
+Once a worktree is `gone`, its ledger is in `evidence/`. A merge by hand may cause no
+event. This lists a branch that is merged and not yet deleted:
+
+```bash
+git --no-optional-locks -C <main checkout> branch --merged <base branch>
+```
+
+To end it:
+
+1. Start no new watch. If one is running, stop it with `kill <pid>`, using the process
+   id in `<run folder>/watch.lock/pid`.
+2. Run `<repo>/bin/keep --run <run folder>`.
+3. Add `Ended: <date>` to `notes.md`.
+4. Tell the owner that the run is over and you've stopped watching, with any finding
+   you haven't raised.
+
+The owner can still ask questions, agree fixes and ask for the prompt. Watch again
+only when they ask you to.
