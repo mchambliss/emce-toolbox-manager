@@ -19,11 +19,6 @@ ss_row() {
   printf '%s\n' "$ss_out" | awk -F '\t' -v id="$1" '$2 == id'
 }
 
-ss_columns() {
-  local IFS=$'\t'
-  printf '%s' "$*"
-}
-
 ss_ten_columns() {
   assert_eq "" "$(printf '%s\n' "$ss_out" | awk -F '\t' 'NF != 10')" "lines without 10 columns"
 }
@@ -70,9 +65,9 @@ test_sessions_prints_ten_columns_with_start_and_activity() {
 
   assert_exit 0 "$ss_rc"
   assert_eq "$SS_HEADER
-$(ss_columns claude mt-lead - busy 0 2026-12-10T08:09:10Z 2026-12-10T10:00:00Z /Users/manager-test/project "Lead work" "$lead")
-$(ss_columns agy-cli mt-cli - busy 0 2026-12-09T01:00:00Z 2026-12-09T01:02:03Z "/Users/manager-test/agy proj" "CLI work" "$agy")
-$(ss_columns claude mt-nolog - idle 0 - - /Users/manager-test/other "" -)" "$ss_out"
+$(tab_join claude mt-lead - busy 0 2026-12-10T08:09:10Z 2026-12-10T10:00:00Z /Users/manager-test/project "Lead work" "$lead")
+$(tab_join agy-cli mt-cli - busy 0 2026-12-09T01:00:00Z 2026-12-09T01:02:03Z "/Users/manager-test/agy proj" "CLI work" "$agy")
+$(tab_join claude mt-nolog - idle 0 - - /Users/manager-test/other "" -)" "$ss_out"
   ss_ten_columns
 }
 
@@ -119,7 +114,7 @@ test_sessions_since_lists_ended_sessions_inside_the_window() {
 
   ss_sessions --since 1
   assert_eq "$SS_HEADER
-$(ss_columns claude mt-in - ended 0 2026-12-11T09:00:00Z "$(ss_mtime "$log")" /Users/manager-test/done "Done work" "$log")" \
+$(tab_join claude mt-in - ended 0 2026-12-11T09:00:00Z "$(ss_mtime "$log")" /Users/manager-test/done "Done work" "$log")" \
     "$ss_out" "--since 1"
   ss_sessions
   assert_eq "$SS_HEADER" "$ss_out" "without --since"
@@ -174,7 +169,7 @@ test_sessions_keeps_a_registry_newline_in_one_row() {
   ss_sessions
 
   assert_eq "$SS_HEADER
-$(ss_columns claude mt-reg - busy 0 - - "/Users/manager-test/new line" "Reg title second" -)" "$ss_out"
+$(tab_join claude mt-reg - busy 0 - - "/Users/manager-test/new line" "Reg title second" -)" "$ss_out"
 }
 
 test_sessions_counts_children_on_the_top_line() {
@@ -310,7 +305,7 @@ cat "$TEST_TMP/agents.json"'
 
   ss_sessions
   assert_eq "" "$ss_err" "stderr"
-  assert_eq "$(ss_columns claude mt-listed - waiting 0 - - /Users/manager-test/listed Listed -)" \
+  assert_eq "$(tab_join claude mt-listed - waiting 0 - - /Users/manager-test/listed Listed -)" \
     "$(printf '%s\n' "$ss_out" | sed 1d)" "rows from claude agents --json"
 
   : > "$TEST_TMP/claude-fails"

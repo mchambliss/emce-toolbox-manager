@@ -47,6 +47,12 @@ assert_no_file() {
   return 0
 }
 
+# tab_join <field>...: prints the fields joined by tabs, with no newline.
+tab_join() {
+  local IFS=$'\t'
+  printf '%s' "$*"
+}
+
 path_without() {
   local out rest entry file name tool skip names links
   names=$(IFS=-; printf '%s' "$*")

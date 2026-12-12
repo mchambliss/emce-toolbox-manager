@@ -41,11 +41,6 @@ w_events() {
   printf '%s\n' "$w_out" | sed -n '2,/^==/p' | grep -v '^=='
 }
 
-w_lines() {
-  local IFS=$'\t'
-  printf '%s' "$*"
-}
-
 # w_lead: a running Claude Code lead with a one-line log; prints the log.
 w_lead() {
   local log
@@ -91,10 +86,10 @@ test_watch_first_watch_reports_every_target_at_once() {
   assert_exit 0 "$w_rc"
   assert_eq 0 "$(w_sleeps)" "sleeps"
   assert_eq "" "$w_err" "stderr"
-  assert_eq "$(w_lines new agy:mt-conv "status idle, 0 children")
-$(w_lines new claude:mt-ended "status ended, 0 children")
-$(w_lines new claude:mt-lead "status busy, 0 children")
-$(w_lines new "tree:$repo" "1 worktrees")" "$(w_events)" "events"
+  assert_eq "$(tab_join new agy:mt-conv "status idle, 0 children")
+$(tab_join new claude:mt-ended "status ended, 0 children")
+$(tab_join new claude:mt-lead "status busy, 0 children")
+$(tab_join new "tree:$repo" "1 worktrees")" "$(w_events)" "events"
   assert_contains "$w_out" "== digest agy:mt-conv
 log $agy
 format agy | entries 1-1"
@@ -129,11 +124,11 @@ test_watch_reports_claude_session_events() {
   w_watch --batch 0 --timeout 1
 
   assert_exit 0 "$w_rc"
-  assert_eq "$(w_lines status claude:mt-lead "busy -> idle")
-$(w_lines compacted claude:mt-lead "1 new")
-$(w_lines child-done claude:mt-lead "mt-a general-purpose finished")
-$(w_lines child-done claude:mt-lead "mt-b general-purpose stopped")
-$(w_lines child claude:mt-lead "mt-c general-purpose busy third task")" "$(w_events)" "events"
+  assert_eq "$(tab_join status claude:mt-lead "busy -> idle")
+$(tab_join compacted claude:mt-lead "1 new")
+$(tab_join child-done claude:mt-lead "mt-a general-purpose finished")
+$(tab_join child-done claude:mt-lead "mt-b general-purpose stopped")
+$(tab_join child claude:mt-lead "mt-c general-purpose busy third task")" "$(w_events)" "events"
   assert_eq "$first
 $w_out" "$(cat "$MANAGER/runs/r1/wakes.md")" "wakes.md after two watches"
 }
@@ -146,7 +141,7 @@ test_watch_reports_a_change_made_between_watches_at_the_first_poll() {
   rm "$CLAUDE_CONFIG_DIR/sessions/mt-lead.json"
   w_watch --timeout 1
 
-  assert_eq "$(w_lines ended claude:mt-lead "busy -> ended")" "$(w_events)" "events"
+  assert_eq "$(tab_join ended claude:mt-lead "busy -> ended")" "$(w_events)" "events"
   assert_eq 0 "$(w_sleeps)" "sleeps"
 }
 
@@ -162,8 +157,8 @@ test_watch_reports_antigravity_status_and_new_child() {
     'workspace_uris=["file:///Users/manager-test/agy"]' "last_modified_time=2026-12-11 09:00:00.000000+00:00"
   w_watch --batch 0 --timeout 1
 
-  assert_eq "$(w_lines status agy:mt-conv "idle -> busy")
-$(w_lines child agy:mt-conv "mt-sub stream idle sub work, no log")" "$(w_events)" "events"
+  assert_eq "$(tab_join status agy:mt-conv "idle -> busy")
+$(tab_join child agy:mt-conv "mt-sub stream idle sub work, no log")" "$(w_events)" "events"
 }
 
 test_watch_reports_tree_events() {
@@ -185,12 +180,12 @@ test_watch_reports_tree_events() {
   w_worktree "$repo" "$wt3"
   w_watch --batch 0 --timeout 1
 
-  assert_eq "$(w_lines checkpoint "tree:$repo" "$repo: docs/build/checkpoints/c1.md")
-$(w_lines docs "tree:$repo" "$wt1: docs/specs/new.md")
-$(w_lines finished "tree:$repo" "$wt1/.toolbox/b1/progress.md")
-$(w_lines gone "tree:$repo" "$wt2")
-$(w_lines ledger "tree:$repo" "$wt1/.toolbox/b1/progress.md +2")
-$(w_lines worktree "tree:$repo" "$wt3")" "$(w_events | sort)" "events"
+  assert_eq "$(tab_join checkpoint "tree:$repo" "$repo: docs/build/checkpoints/c1.md")
+$(tab_join docs "tree:$repo" "$wt1: docs/specs/new.md")
+$(tab_join finished "tree:$repo" "$wt1/.toolbox/b1/progress.md")
+$(tab_join gone "tree:$repo" "$wt2")
+$(tab_join ledger "tree:$repo" "$wt1/.toolbox/b1/progress.md +2")
+$(tab_join worktree "tree:$repo" "$wt3")" "$(w_events | sort)" "events"
   assert_contains "$w_out" "== ledger
 $wt1/.toolbox/b1/progress.md
   Task 2: done
@@ -212,8 +207,8 @@ test_watch_reports_sessions_that_join_a_tree() {
   printf '{"session_id":"mt-rev"}\n' > "$wt1/.toolbox/b1/outside-claude.json"
   w_watch --batch 0 --timeout 1
 
-  assert_eq "$(w_lines joined claude:mt-rev "status busy, 0 children, no log")
-$(w_lines joined claude:mt-wt "status busy, 0 children, no log")" "$(w_events)" "events"
+  assert_eq "$(tab_join joined claude:mt-rev "status busy, 0 children, no log")
+$(tab_join joined claude:mt-wt "status busy, 0 children, no log")" "$(w_events)" "events"
   assert_eq "[\"claude:mt-rev\",\"claude:mt-wt\",\"tree:$repo\"]" \
     "$(jq -c '.targets | sort' "$MANAGER/runs/r1/watch.state")" "saved targets"
 }
@@ -229,8 +224,8 @@ test_watch_batches_events_and_sums_them() {
   w_at_sleep 1 "cat \"\$TEST_TMP/compact.line\" >> \"$lead\""
   w_watch --batch 2
 
-  assert_eq "$(w_lines status claude:mt-lead "busy -> idle")
-$(w_lines compacted claude:mt-lead "1 new")" "$(w_events)" "events"
+  assert_eq "$(tab_join status claude:mt-lead "busy -> idle")
+$(tab_join compacted claude:mt-lead "1 new")" "$(w_events)" "events"
   assert_eq 2 "$(w_sleeps)" "sleeps"
   assert_eq 120 "$(w_elapsed)" "seconds on the clock"
 }
@@ -243,12 +238,12 @@ test_watch_ends_at_once_on_an_urgent_event() {
 
   fake_claude_session mt-lead /Users/manager-test/project "Lead work" waiting
   w_watch --timeout 1
-  assert_eq "$(w_lines status claude:mt-lead "busy -> waiting")" "$(w_events)" "events for a session waiting"
+  assert_eq "$(tab_join status claude:mt-lead "busy -> waiting")" "$(w_events)" "events for a session waiting"
   assert_eq 0 "$(w_sleeps)" "sleeps for a session waiting"
 
   w_conv
   w_watch --timeout 1
-  assert_eq "$(w_lines status agy:mt-conv "busy -> idle")" "$(w_events)" "events for an Antigravity lead that stopped"
+  assert_eq "$(tab_join status agy:mt-conv "busy -> idle")" "$(w_events)" "events for an Antigravity lead that stopped"
   assert_eq 0 "$(w_sleeps)" "sleeps for an Antigravity lead that stopped"
 }
 
@@ -269,7 +264,7 @@ test_watch_takes_agy_cli_as_the_same_target_as_agy() {
   w_clock
   w_conv
   w_watch agy-cli:mt-conv agy:mt-conv
-  assert_eq "$(w_lines new agy:mt-conv "status idle, 0 children, no log")" "$(w_events)" "events"
+  assert_eq "$(tab_join new agy:mt-conv "status idle, 0 children, no log")" "$(w_events)" "events"
   assert_eq '["agy:mt-conv"]' "$(jq -c .targets "$MANAGER/runs/r1/watch.state")" "saved targets"
 
   w_watch agy-cli:mt-conv --timeout 1
@@ -296,7 +291,7 @@ test_watch_writes_nothing_in_a_watched_repository() {
   printf 'Task 1: done\n' >> "$wt/.toolbox/b1/progress.md"
   w_watch --batch 0 --timeout 1
 
-  assert_contains "$w_out" "$(w_lines ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "the ledger event"
+  assert_contains "$w_out" "$(tab_join ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "the ledger event"
   assert_eq "$index" "$(stat -f %Fm "$repo/.git/index" "$repo/.git/worktrees/wt one/index")" "the index files' times"
   assert_eq "$status" "$(w_git_status "$repo" "$wt")" "git status"
 }
@@ -331,10 +326,10 @@ test_watch_copies_build_files_into_evidence() {
 
   printf 'Task 1: done\n' >> "$wt/.toolbox/b1/progress.md"
   w_watch --batch 0 --timeout 1
-  assert_eq "$(w_lines ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "$(w_events)" "events after a ledger line"
+  assert_eq "$(tab_join ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "$(w_events)" "events after a ledger line"
   git -C "$repo" worktree remove --force "$wt"
   w_watch --batch 0 --timeout 1
-  assert_eq "$(w_lines gone "tree:$repo" "$wt")" "$(w_events)" "events after the worktree is gone"
+  assert_eq "$(tab_join gone "tree:$repo" "$wt")" "$(w_events)" "events after the worktree is gone"
   assert_eq "# Ledger b1
 Task 1: done" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the gone worktree's build"
 }
@@ -357,7 +352,7 @@ test_watch_refuses_a_live_lock_and_takes_a_dead_one() {
   printf '%s\n' "$dead" > "$lock/pid"
   w_watch claude:mt-lead
   assert_exit 0 "$w_rc"
-  assert_eq "$(w_lines new claude:mt-lead "status busy, 0 children")" "$(w_events)" "events after a dead holder"
+  assert_eq "$(tab_join new claude:mt-lead "status busy, 0 children")" "$(w_events)" "events after a dead holder"
   assert_no_file "$lock"
 }
 
@@ -431,7 +426,7 @@ test_watch_reads_databases_only_through_copies() {
 
   w_watch agy:mt-conv
 
-  assert_eq "$(w_lines new agy:mt-conv "status busy, 0 children, no log")" "$(w_events)" "events"
+  assert_eq "$(tab_join new agy:mt-conv "status busy, 0 children, no log")" "$(w_events)" "events"
   assert_eq 1 "$(grep -c "^-json $MANAGER/runs/.snap/[0-9]*/antigravity/conversation_summaries.db " \
     "$TEST_TMP/sqlite3.calls")" "sqlite3 calls on copies"
   assert_eq 1 "$(wc -l < "$TEST_TMP/sqlite3.calls" | tr -d ' ')" "sqlite3 calls"
