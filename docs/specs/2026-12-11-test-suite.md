@@ -129,7 +129,7 @@ script.
 | On macOS, `$TMPDIR` is under `/var/folders`, and git and `pwd -P` report `/private/var/folders` | `mktemp -d`, then `git rev-parse --path-format=absolute --git-common-dir` and `pwd -P` in it | 2026-12-11 |
 | `touch -t <CCYYMMDDhhmm.SS>` with `/bin/date -r <epoch>` sets a file's age to the second | a scratch file aged 3630 seconds | 2026-12-11 |
 | Bash 3.2's `[ a -nt b ]` compares whole seconds: two files in the same second are not newer | a scratch pair | 2026-12-11 |
-| BSD `find -mmin` rounds a file's age up to the next full minute | `man find` | 2026-12-11 |
+| BSD `find -mmin` acts as if it rounds a file's age down, though `man find` says up: files 3601 to 3655 seconds old match `-mmin -61`. So `bin/sessions`' exact cutoff check, not `find`, bounds the `--since` window | probe: files aged 3570 to 3665 seconds against `-mmin -61` and `-mmin -60`, by the group 3 reviewer and again here | 2026-12-11 |
 | In a bash 3.2 subshell, `$$` is the parent shell's pid; a waited-for background job's pid fails `kill -0` | a scratch script | 2026-12-11 |
 | A script run through a symlinked `bin/` takes the symlink's parent as `ROOT`, and writes `runs/.snap/` there | spike: `bin/sessions` from a scratch root | 2026-12-11 |
 | A fake `sleep` that advances a clock file, and a fake `date` that prints it for `+%s`, make `bin/watch --timeout 1` print `timeout` in 0.3 seconds | spike | 2026-12-11 |
