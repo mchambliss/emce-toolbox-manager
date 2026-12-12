@@ -17,8 +17,8 @@ dg_lines() {
   wc -l < "$TEST_TMP/out" | tr -d ' '
 }
 
-# dg_owner <file> <count> <first second>: <count> owner entries, "msg 1", "msg 2"…,
-# one second apart from 10:00:<first second>.
+# dg_owners <file> <count> [<first second>]: appends <count> owner entries, "msg 1", "msg 2"…,
+# one second apart from 10:00:00 plus <first second> (default 0).
 dg_owners() {
   jq -cn --argjson count "$2" --argjson first "${3:-0}" \
     '("2026-12-11T10:00:00Z" | fromdate) as $base
@@ -293,7 +293,7 @@ test_digest_refuses_bad_arguments_and_an_unreadable_log() {
   assert_eq "$DG_USAGE" "$DG_ERR"
   for arg in "--from abc" "--from" "--to x" "--to" "--wat"; do
     dg_run "$log" $arg
-    assert_exit 1 "$DG_RC" "digest $arg"
+    assert_exit 1 "$DG_RC"
     assert_eq "$DG_USAGE" "$DG_ERR" "digest $arg"
     assert_eq "" "$DG_OUT" "stdout of digest $arg"
   done

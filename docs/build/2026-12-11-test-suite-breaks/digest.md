@@ -1,6 +1,6 @@
 # Breaks: digest
 
-Each break was made in a private copy of `tests/` and `bin/`, never in the working tree's `bin/`, and the copy's runner was run with `--match <area>`. Only the named test failed (the helpers' guard tests, which the match also catches, passed).
+Each break was made in a private copy of `tests/` and `bin/`, never in the working tree's `bin/`, and the copy's runner was run with `--match <text>`, where the text is a part of the test's name. Only the named test failed; where the text also matched a test in another area file, that test passed.
 
 | Test | Break in `bin/digest` | Result |
 |---|---|---|
