@@ -177,6 +177,10 @@ claude_user_entry() {
 fake_claude_subagent() {
   local base="${1%.jsonl}/subagents/agent-$2"
   in_scratch || return 1
+  _under "$1" "$TEST_TMP" || {
+    _fail "refused to write a fake subagent: its log [$1] must lie under TEST_TMP [$TEST_TMP]"
+    return 1
+  }
   case "${5:-}" in
     '' | finished | stopped) ;;
     *)

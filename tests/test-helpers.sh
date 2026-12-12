@@ -47,6 +47,22 @@ test_fake_claude_subagent_refuses_home_outside_scratch() {
   hp_refuses hp_subagent_in_config
 }
 
+test_fake_claude_subagent_refuses_a_log_outside_scratch() {
+  local outside log out rc
+  outside=$(mktemp -d "${TEST_TMP%/*}/outside.XXXXXX") || return 1
+  for log in "$outside/mt-lead.jsonl" "$TEST_TMP/../${outside##*/}/mt-lead.jsonl"; do
+    out=$(
+      TEST_FAIL_MARK="$TEST_TMP/refused"
+      fake_claude_subagent "$log" mt-agent general-purpose "a task" 2>&1
+    )
+    rc=$?
+    [ "$rc" -ne 0 ] || _fail "fake_claude_subagent succeeded with the log [$log]"
+    assert_contains "$out" "must lie under TEST_TMP" "the refusal of [$log]"
+  done
+  assert_eq "" "$(find "$outside" -mindepth 1)" "files written outside TEST_TMP"
+  rm -rf "$outside"
+}
+
 test_fake_agy_row_refuses_home_outside_scratch() {
   hp_refuses fake_agy_row antigravity-cli mt-conversation title=mine
 }
