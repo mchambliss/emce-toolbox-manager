@@ -1,6 +1,10 @@
 #!/bin/bash
 
 set -u
+# A git hook sets GIT_DIR and others; left set, the tests' git commands would
+# write into that repository instead of their own.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
