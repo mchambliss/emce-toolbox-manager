@@ -28,6 +28,7 @@ working tree, and run with `/bin/bash <copy>/tests/manager.test.sh --match
 | `test_watch_writes_nothing_in_a_watched_repository` | `snap_tree` runs `git status` in each worktree | FAIL seen: the index's time |
 | `test_watch_copies_build_files_into_evidence` | `earlier_build` always false | FAIL seen: the old build copied |
 | `test_watch_copies_build_files_into_evidence` | no file copied | FAIL seen |
+| `test_watch_copies_build_files_into_evidence` | a file copied only when it has no copy yet (`[ ! -e "$dst" ]` for `! cmp -s`) | FAIL seen: the ledger line added later missing |
 | `test_watch_refuses_a_live_lock_and_takes_a_dead_one` | a live holder not checked | FAIL seen |
 | `test_watch_refuses_a_live_lock_and_takes_a_dead_one` | a dead holder's lock not taken over | FAIL seen |
 | `test_watch_report_stops_at_120_lines` | `REPORT_LINES=300` | FAIL seen, that test only |

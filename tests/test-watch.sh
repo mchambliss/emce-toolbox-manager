@@ -329,10 +329,14 @@ test_watch_copies_build_files_into_evidence() {
   assert_eq "# Ledger now" "$(cat "$MANAGER/runs/r1/evidence/$main_name/now/progress.md")" "the main checkout's build"
   assert_no_file "$MANAGER/runs/r1/evidence/$main_name/old"
 
+  printf 'Task 1: done\n' >> "$wt/.toolbox/b1/progress.md"
+  w_watch --batch 0 --timeout 1
+  assert_eq "$(w_lines ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "$(w_events)" "events after a ledger line"
   git -C "$repo" worktree remove --force "$wt"
   w_watch --batch 0 --timeout 1
-  assert_eq "$(w_lines gone "tree:$repo" "$wt")" "$(w_events)" "events"
-  assert_eq "# Ledger b1" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the gone worktree's build"
+  assert_eq "$(w_lines gone "tree:$repo" "$wt")" "$(w_events)" "events after the worktree is gone"
+  assert_eq "# Ledger b1
+Task 1: done" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the gone worktree's build"
 }
 
 test_watch_refuses_a_live_lock_and_takes_a_dead_one() {
