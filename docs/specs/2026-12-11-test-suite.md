@@ -1,6 +1,6 @@
 # A test suite for the manager's scripts
 
-Status: draft
+Status: dive in 2026-12-11
 
 ## Intent and why
 
