@@ -279,7 +279,7 @@ test_watch_writes_nothing_in_a_watched_repository() {
   # the index rewrite it.
   set_age "$repo/README.md" 10
   set_age "$wt/README.md" 10
-  index=$(stat -f %Fm "$repo/.git/index" "$repo/.git/worktrees/wt one/index")
+  index=$(w_index_times "$repo" "$wt")
   status=$(w_git_status "$repo" "$wt")
 
   w_watch "tree:$repo"
@@ -287,8 +287,17 @@ test_watch_writes_nothing_in_a_watched_repository() {
   w_watch --batch 0 --timeout 1
 
   assert_contains "$w_out" "$(tab_join ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "the ledger event"
-  assert_eq "$index" "$(stat -f %Fm "$repo/.git/index" "$repo/.git/worktrees/wt one/index")" "the index files' times"
+  assert_eq "$index" "$(w_index_times "$repo" "$wt")" "the index files' times"
   assert_eq "$status" "$(w_git_status "$repo" "$wt")" "git status"
+}
+
+# w_index_times <checkout>...: each checkout's index modification time.
+w_index_times() {
+  local dir index
+  for dir in "$@"; do
+    index="$(git -C "$dir" rev-parse --absolute-git-dir)/index"
+    stat -f %Fm "$index" || _fail "cannot read the time of $index"
+  done
 }
 
 w_git_status() {

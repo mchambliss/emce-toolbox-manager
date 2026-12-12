@@ -26,6 +26,7 @@ working tree, and run with `/bin/bash <copy>/tests/manager.test.sh --match
 | `test_watch_takes_agy_cli_as_the_same_target_as_agy` | `agy-cli:<id>` kept as its own target | FAIL seen |
 | `test_watch_writes_nothing_in_a_watched_repository` | evidence copied into the worktree | FAIL seen: `git status` |
 | `test_watch_writes_nothing_in_a_watched_repository` | `snap_tree` runs `git status` in each worktree | FAIL seen: the index's time |
+| `test_watch_writes_nothing_in_a_watched_repository` | `snap_tree` runs `git status` only in worktrees other than the main checkout | FAIL seen: the worktree's index time |
 | `test_watch_copies_build_files_into_evidence` | `earlier_build` always false | FAIL seen: the old build copied |
 | `test_watch_copies_build_files_into_evidence` | no file copied | FAIL seen |
 | `test_watch_copies_build_files_into_evidence` | a file copied only when it has no copy yet (`[ ! -e "$dst" ]` for `! cmp -s`) | FAIL seen: the ledger line added later missing |
