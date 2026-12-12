@@ -55,6 +55,16 @@ trap 'rm -rf "$SUITE_TMP"' EXIT
 SAFE_PATH=$(path_without claude agy) || exit 1
 TEST_RUNNER_PID=$$
 
+duplicates=$(
+  for file in ${area_files[@]+"${area_files[@]}"}; do
+    sed -En 's/^[[:space:]]*(function[[:space:]]+)?(test_[A-Za-z0-9_]+)[[:space:]]*([({].*)?$/\2/p' "$file"
+  done | sort | uniq -d
+)
+if [ -n "$duplicates" ]; then
+  printf 'duplicate test: %s\n' $duplicates
+  exit 1
+fi
+
 for file in ${area_files[@]+"${area_files[@]}"}; do
   . "$file" || {
     printf 'cannot load %s\n' "$file"
