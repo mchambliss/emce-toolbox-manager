@@ -52,7 +52,10 @@ SAFE_PATH=$(path_without claude agy) || exit 1
 TEST_RUNNER_PID=$$
 
 for file in ${area_files[@]+"${area_files[@]}"}; do
-  . "$file"
+  . "$file" || {
+    printf 'cannot load %s\n' "$file"
+    exit 1
+  }
 done
 
 tests=""
