@@ -110,12 +110,14 @@ its outside reviewer. When the owner asks you to judge the spec or its review, f
 both and read them, but don't watch them:
 
 1. The coordination doc, `docs/build/coordination.md`, names the spec,
-   `docs/specs/<name>.md`. Its review is in the main checkout's `.toolbox/<name>/`,
-   or `.toolbox/<name>-wave-<n>/` when it covered a wave's cut: take the one whose
-   files predate the coordinator's start. It holds `review-spec.md`, each later
-   round's `review-<n>.md`, and each outside review in `outside-<n>.md`.
-   `outside-<n>.json` names that reviewer's session, as `session_id` (Claude) or
-   `conversation_id` (Antigravity).
+   `docs/specs/<name>.md`. Its review is in the main checkout's
+   `.toolbox/<name>/spec/`, or `.toolbox/<name>-wave-<n>/spec/` when it covered a
+   wave's cut (in versions before 0.9.0, directly in `.toolbox/<name>/` or
+   `.toolbox/<name>-wave-<n>/`): take the one whose files predate the coordinator's
+   start. It holds `review-spec.md`, each later round's `review-<n>.md`, each
+   outside review in `outside-<n>.md`, and any optional Codex review in
+   `codex-<n>.md` and `codex-<n>.log`. `outside-<n>.json` names the outside
+   reviewer's session, as `session_id` (Claude) or `conversation_id` (Antigravity).
 2. Find the commit that marked the spec approved:
    `git --no-optional-locks -C <main checkout> log --format='%h %cI %s' -- docs/specs/<name>.md`
 3. Run `bin/sessions --folder <project>`, with `--since` reaching back before
@@ -148,9 +150,10 @@ their parent. The main checkout is the first path
 
 ## 3. Learn the plugin
 
-Both harnesses' plugins are built from one source, on `main` in `<plugin repo>`. The
-branches `claude-code` and `antigravity` hold the releases, one commit each, with a
-subject such as `0.7.1, built from <commit on main>`. To list them:
+All three harnesses' plugins are built from one source, on `main` in
+`<plugin repo>`. The release branches `claude-code`, `antigravity` and `codex-plugin`
+hold the releases, one commit each, with a subject such as
+`0.7.1, built from <commit on main>`. To list them:
 
 ```bash
 git --no-optional-locks -C <plugin repo> log --format='%h %cI %s' refs/heads/<branch>
@@ -158,8 +161,8 @@ git --no-optional-locks -C <plugin repo> log --format='%h %cI %s' refs/heads/<br
 
 Read the version each build loaded, in its folder or, when that no longer has it, in
 its release commit: `git --no-optional-locks -C <plugin repo> show <commit>:<file>`.
-Read the rules, contracts, skills, steps, templates, agents, hooks and scripts. Know
-what each moment of a build should look like. "Who gets what" in
+Read the rules, harness rules, contracts, skills, steps, templates, agents, hooks
+and scripts. Know what each moment of a build should look like. "Who gets what" in
 `<plugin repo>/AGENTS.md` says which role gets which text.
 
 Note which changes on `main` the build doesn't run:
@@ -338,9 +341,10 @@ path, session id or log position. Describe what happened in the build's terms:
 ```markdown
 Tune the emce-toolbox plugin. Each item below was seen in real builds.
 
-Repo: <plugin repo>. Both harnesses' plugins are built from it. Follow its AGENTS.md,
-which says where each change goes and how to test it. Keep the projects named below
-out of the plugin's text and commits.
+Repo: <plugin repo>. All three harnesses' plugins (Claude Code, Antigravity and
+Codex) are built from it. Follow its AGENTS.md, which says where each change goes
+and how to test it. Keep the projects named below out of the plugin's text and
+commits.
 
 ## <n>. <title>
 - Seen in: <harness>, plugin <version>, <project>
@@ -348,7 +352,7 @@ out of the plugin's text and commits.
 - Cost: <time, tokens, owner's time or quality>
 - Cause: <why the plugin let it happen>
 - Fix agreed: <the change>
-- Harness: <both | only Claude Code | only Antigravity>, <why, if only one>
+- Harness: <all three | which harnesses>, <why, if not all three>
 ```
 
 ## 10. End
