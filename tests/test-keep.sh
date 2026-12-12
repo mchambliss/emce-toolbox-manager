@@ -7,7 +7,7 @@ KP_USAGE='fail usage: keep --run <run folder>'
 # kp_fixture: a Claude Code lead with a subagent, an Antigravity conversation
 # and a tree, seen by one watch. Sets kp_lead, kp_agent, kp_conv and kp_copies.
 kp_fixture() {
-  local repo
+  local repo rc
   fake_claude_session mt-lead /Users/manager-test/project "Lead work"
   kp_lead=$(fake_claude_log mt-lead /Users/manager-test/project)
   printf '{"type":"user","timestamp":"2026-12-11T09:00:00.000Z","message":{"role":"user","content":"go"}}\n' > "$kp_lead"
@@ -18,9 +18,13 @@ kp_fixture() {
   printf '{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-11T09:00:00Z","content":"hi"}\n' > "$kp_conv"
   repo=$(new_repo)
   kp_copies="$MANAGER/runs/r1/evidence/logs"
-  # --batch 0: the watch ends at its first poll, so it never sleeps for real.
+  # A watch that would wait for a later poll is killed at its first sleep, so
+  # it never waits on the real clock.
+  fake_command sleep 'kill "$PPID"'
   "$MANAGER/bin/watch" --run "$MANAGER/runs/r1" --batch 0 claude:mt-lead agy:mt-conv "tree:$repo" \
-    > "$TEST_TMP/watch.out" 2>&1 || _fail "the watch failed: $(cat "$TEST_TMP/watch.out")"
+    > "$TEST_TMP/watch.out" 2>&1
+  rc=$?
+  [ "$rc" -eq 0 ] || _fail "the watch exited $rc (143 when it slept): $(cat "$TEST_TMP/watch.out")"
 }
 
 kp_keep() {
@@ -33,7 +37,7 @@ kp_sorted() {
 }
 
 test_keep_copies_each_log_the_watch_saw() {
-  kp_fixture
+  kp_fixture || return 1
 
   kp_keep --run "$MANAGER/runs/r1"
 
@@ -50,7 +54,7 @@ claude-mt-lead.jsonl.gz" "$(LC_ALL=C ls "$kp_copies")" "the copies"
 }
 
 test_keep_skips_a_current_copy_and_copies_a_changed_log() {
-  kp_fixture
+  kp_fixture || return 1
   kp_keep --run "$MANAGER/runs/r1"
   set_age "$kp_lead" 100
   set_age "$kp_copies/claude-mt-lead.jsonl.gz" 10
@@ -69,7 +73,7 @@ test_keep_skips_a_current_copy_and_copies_a_changed_log() {
 
 # The watch saves its targets sorted, so keep reads the Antigravity log first.
 test_keep_reports_a_gone_log_and_keeps_the_others() {
-  kp_fixture
+  kp_fixture || return 1
   rm "$kp_conv"
 
   kp_keep --run "$MANAGER/runs/r1"

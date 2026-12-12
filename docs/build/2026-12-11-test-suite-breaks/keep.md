@@ -19,3 +19,4 @@ working tree, and run with `/bin/bash <copy>/tests/manager.test.sh --match
 | `test_keep_rejects_no_state_a_run_outside_runs_and_bad_arguments` | no check for `watch.state` | FAIL seen |
 | `test_keep_rejects_no_state_a_run_outside_runs_and_bad_arguments` | the state check takes the run folder alone | FAIL seen |
 | `test_keep_rejects_no_state_a_run_outside_runs_and_bad_arguments` | `run_dir` in `bin/lib.sh` without its `..` check | FAIL seen |
+| the three tests that run a watch | `bin/watch` never finds an event (`evs=""`), so its first poll sleeps | FAIL seen in under 3 seconds: the fake `sleep` kills the watch, which exits 143 |
