@@ -66,20 +66,21 @@ folder instead of `~/.claude`, so mount that folder in the rules above.
 | `bin/show` | Prints a log's entries at the positions `digest` names |
 | `bin/keep` | Copies a run's logs into the run folder, before the harness deletes them |
 | `bin/lib.sh` | Code the scripts share |
+| `tests/` | The tests: a runner, shared helpers, and one file per script |
 | `local.md` | Where your clone of the plugin's repo is. Git ignores it |
 | `runs/` | Notes, one folder per run, and `history.md` across runs. Git ignores it |
 
 ## Checks
 
-The scripts must run on macOS bash 3.2. Before a change, run:
+The scripts must run on macOS bash 3.2. Before a change, run the checks:
 
-```bash
-for f in bin/*; do bash -n "$f"; done
-```
-
-```bash
-shellcheck -x bin/*
-```
+| To | Run |
+|---|---|
+| Check every script's syntax | `for f in bin/*; do bash -n "$f"; done` |
+| Lint every script | `shellcheck -x bin/*` |
+| Run the tests | `/bin/bash tests/manager.test.sh` |
+| Run one area, such as `sessions` | `/bin/bash tests/manager.test.sh sessions` |
+| Run the tests whose names contain some text | `/bin/bash tests/manager.test.sh --match <text>` |
 
 ## License
 
