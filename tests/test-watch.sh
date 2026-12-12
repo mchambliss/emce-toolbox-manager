@@ -242,6 +242,22 @@ test_watch_ends_at_once_on_an_urgent_event() {
   assert_eq 0 "$(w_sleeps)" "sleeps for an Antigravity lead that stopped"
 }
 
+test_watch_ends_at_once_on_a_finished_ledger_line() {
+  local repo
+  w_clock
+  repo=$(new_repo)
+  mkdir -p "$repo/.toolbox/b1"
+  printf '# Ledger\n' > "$repo/.toolbox/b1/progress.md"
+  w_watch "tree:$repo"
+
+  printf 'Finished: 2026-12-11\n' >> "$repo/.toolbox/b1/progress.md"
+  w_watch --timeout 1
+
+  assert_eq "$(tab_join ledger "tree:$repo" "$repo/.toolbox/b1/progress.md +1")
+$(tab_join finished "tree:$repo" "$repo/.toolbox/b1/progress.md")" "$(w_events)" "events"
+  assert_eq 0 "$(w_sleeps)" "sleeps"
+}
+
 test_watch_times_out_with_no_event() {
   w_clock
   w_lead > /dev/null
@@ -332,8 +348,9 @@ test_watch_copies_build_files_into_evidence() {
   w_watch --batch 0 --timeout 1
   assert_eq "$(tab_join ledger "tree:$repo" "$wt/.toolbox/b1/progress.md +1")" "$(w_events)" "events after a ledger line"
   git -C "$repo" worktree remove --force "$wt"
-  w_watch --batch 0 --timeout 1
+  w_watch --timeout 1
   assert_eq "$(tab_join gone "tree:$repo" "$wt")" "$(w_events)" "events after the worktree is gone"
+  assert_eq 0 "$(w_sleeps)" "sleeps: gone is urgent"
   assert_eq "# Ledger b1
 Task 1: done" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the gone worktree's build"
 }

@@ -22,6 +22,8 @@ working tree, and run with `/bin/bash <copy>/tests/manager.test.sh --match
 | `test_watch_batches_events_and_sums_them` | the batch counted in half minutes | FAIL seen: 1 sleep |
 | `test_watch_ends_at_once_on_an_urgent_event` | `urgent` without `-> waiting` | FAIL seen |
 | `test_watch_ends_at_once_on_an_urgent_event` | `urgent` without an Antigravity lead that stopped | FAIL seen, that case only |
+| `test_watch_ends_at_once_on_a_finished_ledger_line` | `urgent` without `finished` | FAIL seen: 1 sleep, that test only |
+| `test_watch_copies_build_files_into_evidence` | `urgent` without `gone` | FAIL seen: 1 sleep, that test only |
 | `test_watch_times_out_with_no_event` | the timeout counted in half minutes | FAIL seen: 1 sleep |
 | `test_watch_takes_agy_cli_as_the_same_target_as_agy` | `agy-cli:<id>` kept as its own target | FAIL seen |
 | `test_watch_writes_nothing_in_a_watched_repository` | evidence copied into the worktree | FAIL seen: `git status` |
