@@ -113,7 +113,7 @@ read_claude() {
   local live sid cwd name status log running=" " e f folder title
   [ -d "$CLAUDE_HOME" ] || return 0
   read_any=yes
-  live=$(claude_live | jq -r '[.sid, .cwd, .name, .status] | join("\u001f")')
+  live=$(claude_live | jq -r '[.sid, .cwd, .name, .status] | map(tostring | gsub("\n"; " ")) | join("\u001f")')
   while IFS=$'\x1f' read -r sid cwd name status; do
     [ -n "$sid" ] || continue
     log=$(claude_log "$sid")
