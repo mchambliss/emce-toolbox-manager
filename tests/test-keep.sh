@@ -10,7 +10,7 @@ kp_fixture() {
   local repo rc
   fake_claude_session mt-lead /Users/manager-test/project "Lead work"
   kp_lead=$(fake_claude_log mt-lead /Users/manager-test/project)
-  printf '{"type":"user","timestamp":"2026-12-11T09:00:00.000Z","message":{"role":"user","content":"go"}}\n' > "$kp_lead"
+  claude_user_entry 2026-12-11T09:00:00.000Z > "$kp_lead"
   fake_claude_subagent "$kp_lead" mt-agent general-purpose "a task"
   kp_agent="${kp_lead%.jsonl}/subagents/agent-mt-agent.jsonl"
   fake_agy_row antigravity mt-conv title="Agy work"

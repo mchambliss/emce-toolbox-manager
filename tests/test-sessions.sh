@@ -31,16 +31,11 @@ ss_mtime() {
   /bin/date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# ss_user_line <cwd> <timestamp>
-ss_user_line() {
-  printf '{"type":"user","timestamp":"%s","cwd":"%s","message":{"role":"user","content":"go"}}\n' "$2" "$1"
-}
-
 # ss_ended <sid> <cwd> <age in seconds> [<title>]: a log with no registry entry.
 ss_ended() {
   local log
   log=$(fake_claude_log "$1" "$2") || return 1
-  ss_user_line "$2" 2026-12-11T09:00:00.250Z > "$log"
+  claude_user_entry 2026-12-11T09:00:00.250Z "$2" > "$log"
   if [ -n "${4:-}" ]; then
     jq -cn --arg t "$4" --arg sid "$1" '{type: "custom-title", customTitle: $t, sessionId: $sid}' >> "$log"
   fi
@@ -52,7 +47,7 @@ test_sessions_prints_ten_columns_with_start_and_activity() {
   fake_claude_session mt-lead /Users/manager-test/project "Lead work"
   lead=$(fake_claude_log mt-lead /Users/manager-test/project)
   printf '{"type":"custom-title","customTitle":"Lead work","sessionId":"mt-lead"}\n' > "$lead"
-  ss_user_line /Users/manager-test/project 2026-12-10T08:09:10.456Z >> "$lead"
+  claude_user_entry 2026-12-10T08:09:10.456Z /Users/manager-test/project >> "$lead"
   ss_stamp "$lead" 202612101000.00
   fake_claude_session mt-nolog /Users/manager-test/other "" idle
   fake_agy_row antigravity-cli mt-cli title="CLI work" status=CASCADE_RUN_STATUS_RUNNING \
@@ -75,7 +70,7 @@ test_sessions_title_matches_ignoring_case_and_children() {
   local log
   fake_claude_session mt-alpha /Users/manager-test/a "Alpha Build"
   log=$(fake_claude_log mt-alpha /Users/manager-test/a)
-  ss_user_line /Users/manager-test/a 2026-12-11T09:00:00.000Z > "$log"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/a > "$log"
   fake_claude_subagent "$log" mt-kid general-purpose "Gamma review"
   fake_claude_session mt-beta /Users/manager-test/b beta
 
@@ -124,17 +119,17 @@ test_sessions_skips_set_aside_logs_and_lists_a_moved_log_once() {
   local run stale old_aside dup_old dup_new
   fake_claude_session mt-run /Users/manager-test/run
   run=$(fake_claude_log mt-run /Users/manager-test/run)
-  ss_user_line /Users/manager-test/run 2026-12-11T09:00:00.000Z > "$run"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/run > "$run"
   set_age "$run" 100
-  ss_user_line /Users/manager-test/run 2026-12-11T09:00:00.000Z > "${run%.jsonl}.orphaned-20261211T090000.jsonl"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/run > "${run%.jsonl}.orphaned-20261211T090000.jsonl"
   set_age "${run%.jsonl}.orphaned-20261211T090000.jsonl" 10
   stale=$(fake_claude_log mt-run /Users/manager-test/stale)
-  ss_user_line /Users/manager-test/stale 2026-12-11T09:00:00.000Z > "$stale"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/stale > "$stale"
   set_age "$stale" 300
   ss_ended mt-old /Users/manager-test/old 200
   old_aside=$(fake_claude_log mt-old /Users/manager-test/old)
   old_aside="${old_aside%.jsonl}.orphaned-20261211T090000.jsonl"
-  ss_user_line /Users/manager-test/old 2026-12-11T09:00:00.000Z > "$old_aside"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/old > "$old_aside"
   set_age "$old_aside" 100
   ss_ended mt-dup /Users/manager-test/first 300
   ss_ended mt-dup /Users/manager-test/second 150
@@ -176,12 +171,10 @@ test_sessions_counts_children_on_the_top_line() {
   local log old
   fake_claude_session mt-lead /Users/manager-test/project "Lead work"
   log=$(fake_claude_log mt-lead /Users/manager-test/project)
-  ss_user_line /Users/manager-test/project 2026-12-11T09:00:00.000Z > "$log"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/project > "$log"
   fake_claude_subagent "$log" mt-busy general-purpose "still going"
   fake_claude_subagent "$log" mt-fin general-purpose "done now" finished
-  fake_claude_subagent "$log" mt-stop general-purpose "cut short"
-  printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}\n' \
-    >> "${log%.jsonl}/subagents/agent-mt-stop.jsonl"
+  fake_claude_subagent "$log" mt-stop general-purpose "cut short" stopped
   fake_claude_subagent "$log" mt-oldfin general-purpose "long done" finished
   old="${log%.jsonl}/subagents/agent-mt-oldfin.jsonl"
   set_age "$old" 3700
@@ -198,7 +191,7 @@ test_sessions_hides_the_managers_own_sessions_also_from_a_worktree() {
   local log
   fake_claude_session mt-self "$MANAGER" "manager"
   log=$(fake_claude_log mt-self "$MANAGER")
-  ss_user_line "$MANAGER" 2026-12-11T09:00:00.000Z > "$log"
+  claude_user_entry 2026-12-11T09:00:00.000Z "$MANAGER" > "$log"
   fake_claude_subagent "$log" mt-selfkid general-purpose "manager's helper"
   fake_claude_session mt-selfsub "$MANAGER/sub" "manager below"
   fake_claude_session mt-other /Users/manager-test/other "other work"

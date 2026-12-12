@@ -46,12 +46,8 @@ w_lead() {
   local log
   fake_claude_session mt-lead /Users/manager-test/project "Lead work" || return 1
   log=$(fake_claude_log mt-lead /Users/manager-test/project) || return 1
-  w_user_line 2026-12-11T09:00:00.000Z > "$log"
+  claude_user_entry 2026-12-11T09:00:00.000Z /Users/manager-test/project > "$log"
   printf '%s\n' "$log"
-}
-
-w_user_line() {
-  printf '{"type":"user","timestamp":"%s","cwd":"/Users/manager-test/project","message":{"role":"user","content":"go"}}\n' "$1"
 }
 
 w_compact_line() {
@@ -75,7 +71,7 @@ test_watch_first_watch_reports_every_target_at_once() {
   lead=$(w_lead)
   printf '%s\n' '{"type":"custom-title","customTitle":"Lead work"}' >> "$lead"
   ended=$(fake_claude_log mt-ended /Users/manager-test/project)
-  w_user_line 2026-12-11T08:00:00.000Z > "$ended"
+  claude_user_entry 2026-12-11T08:00:00.000Z /Users/manager-test/project > "$ended"
   w_conv
   agy=$(fake_agy_log antigravity mt-conv)
   printf '{"step_index":0,"type":"USER_INPUT","created_at":"2026-12-11T09:00:00Z","content":"hi"}\n' > "$agy"
@@ -118,8 +114,7 @@ test_watch_reports_claude_session_events() {
   fake_claude_session mt-lead /Users/manager-test/project "Lead work" idle
   w_compact_line >> "$lead"
   fake_claude_subagent "$lead" mt-a general-purpose "first task" finished
-  printf '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}\n' \
-    >> "${lead%.jsonl}/subagents/agent-mt-b.jsonl"
+  fake_claude_subagent "$lead" mt-b general-purpose "second task" stopped
   fake_claude_subagent "$lead" mt-c general-purpose "third task"
   w_watch --batch 0 --timeout 1
 
@@ -307,7 +302,7 @@ test_watch_copies_build_files_into_evidence() {
   local lead repo wt main_name
   w_clock
   lead=$(w_lead)
-  w_user_line "$(/bin/date -u -r "$(($(/bin/date +%s) - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)" > "$lead"
+  claude_user_entry "$(/bin/date -u -r "$(($(/bin/date +%s) - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
   repo=$(new_repo)
   main_name=$(basename "$repo")
   wt="$TEST_TMP/wt1"

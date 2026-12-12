@@ -166,13 +166,21 @@ fake_claude_log() {
   printf '%s\n' "$dir/$1.jsonl"
 }
 
+# claude_user_entry <timestamp> [<cwd>]: prints a Claude Code user entry that says "go".
+claude_user_entry() {
+  jq -cn --arg at "$1" --arg cwd "${2:-}" \
+    '{type: "user", timestamp: $at} + (if $cwd == "" then {} else {cwd: $cwd} end) + {message: {role: "user", content: "go"}}'
+}
+
+# fake_claude_subagent <log> <agent id> <type> <description> [finished | stopped]:
+# stopped appends the entry Claude Code writes when the owner interrupts it.
 fake_claude_subagent() {
   local base="${1%.jsonl}/subagents/agent-$2"
   in_scratch || return 1
   case "${5:-}" in
-    '' | finished) ;;
+    '' | finished | stopped) ;;
     *)
-      _fail "fake_claude_subagent: [$5] is not \"finished\""
+      _fail "fake_claude_subagent: [$5] is not \"finished\" or \"stopped\""
       return 1
       ;;
   esac
@@ -180,8 +188,12 @@ fake_claude_subagent() {
   jq -cn --arg id "$2" --arg text "$4" --arg at "$(/bin/date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
     '{type: "user", isSidechain: true, agentId: $id, message: {role: "user", content: $text}, timestamp: $at}' \
     > "$base.jsonl" || return 1
+  if [ "${5:-}" = stopped ]; then
+    printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}' \
+      >> "$base.jsonl" || return 1
+  fi
   jq -n --arg type "$3" --arg desc "$4" --arg finished "${5:-}" \
-    '{agentType: $type, description: $desc} + (if $finished == "" then {} else {finished: true} end)' \
+    '{agentType: $type, description: $desc} + (if $finished == "finished" then {finished: true} else {} end)' \
     > "$base.meta.json"
 }
 
