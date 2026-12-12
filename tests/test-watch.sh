@@ -225,6 +225,31 @@ $(tab_join compacted claude:mt-lead "1 new")" "$(w_events)" "events"
   assert_eq 120 "$(w_elapsed)" "seconds on the clock"
 }
 
+test_watch_batches_for_10_minutes_by_default() {
+  w_clock
+  w_lead > /dev/null
+  w_watch claude:mt-lead
+
+  fake_claude_session mt-lead /Users/manager-test/project "Lead work" idle
+  w_watch
+
+  assert_eq "$(tab_join status claude:mt-lead "busy -> idle")" "$(w_events)" "events"
+  assert_eq 10 "$(w_sleeps)" "sleeps"
+  assert_eq 600 "$(w_elapsed)" "seconds on the clock"
+}
+
+test_watch_times_out_after_30_minutes_by_default() {
+  w_clock
+  w_lead > /dev/null
+  w_watch claude:mt-lead
+
+  w_watch
+
+  assert_eq timeout "$w_out"
+  assert_eq 30 "$(w_sleeps)" "sleeps"
+  assert_eq 1800 "$(w_elapsed)" "seconds on the clock"
+}
+
 test_watch_ends_at_once_on_an_urgent_event() {
   w_clock
   w_lead > /dev/null
