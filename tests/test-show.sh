@@ -26,7 +26,7 @@ sh_user() {
 
 sh_expect_usage() {
   sh_run "$@"
-  assert_exit 1 "$SH_RC" "show $*"
+  assert_exit 1 "$SH_RC"
   assert_eq "$SH_USAGE" "$SH_ERR" "usage line for: show $*"
   assert_eq "" "$SH_OUT" "stdout for: show $*"
 }
@@ -193,8 +193,8 @@ test_show_does_not_count_a_half_written_last_line_as_a_position() {
   assert_exit 1 "$SH_RC"
   assert_eq "fail no position 3: the log has 2 entries" "$SH_ERR"
   sh_run "$log" 1-5
-  assert_not_contains "$SH_OUT" "not an entry this reads"
-  assert_not_contains "$SH_OUT" "[3]"
+  assert_exit 0 "$SH_RC"
+  assert_eq $'[1] 2026-12-11T10:00:00.000Z user\n  text: one\n[2] 2026-12-11T10:00:01.000Z user\n  text: two' "$SH_OUT"
 }
 
 test_show_fails_on_a_log_it_cannot_read() {
