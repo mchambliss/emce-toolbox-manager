@@ -1,13 +1,16 @@
 #!/bin/bash
-# show <log> <position>... [--full]: prints the entries at these positions of a
-# Claude Code or Antigravity session log. A position is a line number, as digest
-# prints it, or a range such as 180-190. Shortens fields over 2000 characters
-# and entries over 10000, and stops before an entry that would take the output
-# past that, marking each cut with "…", unless --full.
+# show <log> <position>... [--brief | --full]: prints the entries at these
+# positions of a Claude Code or Antigravity session log. A position is a line
+# number, as digest prints it, or a range such as 180-190. Shortens fields over
+# 2000 characters and entries over 10000, and stops before an entry that would
+# take the output past 10000, marking each cut with "…". --brief shortens fields
+# over 200 characters and entries over 800 instead, to sweep a range. --full
+# shortens nothing.
 
 set -u
 
 FIELD=2000
+ENTRY=10000
 # Antigravity cuts a long command result in the middle.
 LIMIT=10000
 
@@ -17,7 +20,7 @@ fail() {
 }
 
 usage() {
-  fail 'usage: show <log> <position>... [--full]'
+  fail 'usage: show <log> <position>... [--brief | --full]'
 }
 
 # A quoted string, not a here-document: bash 3.2 writes those to $TMPDIR, which
@@ -75,7 +78,7 @@ def claude: {
   | (try ($line | fromjson | if .step_index != null then agy else claude end)
       catch {head: ["not an entry this reads"], body: [$line | field("line")]})
   | {n: $n, text: (["[\($n)] \(.head | map(select(. != null and . != "")) | join(" "))"]
-      + (if .body == [] then ["  (empty)"] else .body | map(indent) end) | join("\n") | cut($limit))}]
+      + (if .body == [] then ["  (empty)"] else .body | map(indent) end) | join("\n") | cut($entry))}]
 | . as $all
 | (reduce .[] as $e ({size: 0, count: 0, open: true};
     .size += ($e.text | utf8bytelength) + 1
@@ -85,10 +88,13 @@ def claude: {
   ($all[$shown.count:] | select(length > 0) | "… \(length) more entries, from [\(.[0].n)]")
 '
 
-log="" ranges="" full=no
+log="" ranges="" caps=""
 for arg; do
   case "$arg" in
-    --full) full=yes ;;
+    --brief | --full)
+      [ -z "$caps" ] || usage
+      caps=$arg
+      ;;
     -*) usage ;;
     *)
       if [ -z "$log" ]; then
@@ -110,7 +116,10 @@ for arg; do
 done
 [ -n "$ranges" ] || usage
 command -v jq > /dev/null 2>&1 || fail 'jq not installed'
-[ "$full" = no ] || { FIELD=0 LIMIT=0; }
+case "$caps" in
+  --brief) FIELD=200 ENTRY=800 ;;
+  --full) FIELD=0 ENTRY=0 LIMIT=0 ;;
+esac
 
 LC_ALL=C awk -v ranges="$ranges" '
   BEGIN {
@@ -124,4 +133,5 @@ LC_ALL=C awk -v ranges="$ranges" '
   }
   { for (i = 1; i <= n; i++) if (NR >= first[i] && NR <= last[i]) { print NR "\t" $0; break } }
   NR >= end { exit }' "$log" \
-  | jq -R -n -r --argjson field "$FIELD" --argjson limit "$LIMIT" "$PROG" || fail "cannot read entries of $log"
+  | jq -R -n -r --argjson field "$FIELD" --argjson entry "$ENTRY" --argjson limit "$LIMIT" "$PROG" \
+  || fail "cannot read entries of $log"

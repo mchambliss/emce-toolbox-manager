@@ -1,15 +1,16 @@
 #!/bin/bash
-# sessions [--since <hours>] [--folder <path or text>]: lists Claude Code and
-# Antigravity sessions, one tab-separated line each after a header. Children,
-# such as subagents and streams, are counted on their top session's line, not
-# listed. Running sessions only, unless --since adds those active within
-# <hours>. --folder keeps sessions whose folder, or a child's, is <path> or
-# under it, or contains <text>, ignoring case. Times are UTC. Leaves out
-# sessions in this repo (the manager's own), and test runs in temp folders, or
-# in hidden ones made by mktemp such as ~/.name.AbC123: ended Claude sessions
-# and idle Antigravity ones. Prints "warn" lines on stderr when this session is
-# missing from its own harness's list. Exits 0 when it read at least one
-# harness, and 1 otherwise.
+# sessions [--since <hours>] [--folder <path or text>] [--title <text>]: lists
+# Claude Code and Antigravity sessions, one tab-separated line each after a
+# header. Children, such as subagents and streams, are counted on their top
+# session's line, not listed. Running sessions only, unless --since adds those
+# active within <hours>. --folder keeps sessions whose folder, or a child's, is
+# <path> or under it, or contains <text>, ignoring case. --title keeps sessions
+# whose title, or a child's, contains <text>, ignoring case. Times are UTC.
+# Leaves out sessions in this repo (the manager's own), and test runs in temp
+# folders, or in hidden ones made by mktemp such as ~/.name.AbC123: ended Claude
+# sessions and idle Antigravity ones. Prints "warn" lines on stderr when this
+# session is missing from its own harness's list. Exits 0 when it read at least
+# one harness, and 1 otherwise.
 
 set -u
 
@@ -23,11 +24,11 @@ fail_line() {
 }
 
 usage() {
-  fail_line 'usage: sessions [--since <hours>] [--folder <path or text>]'
+  fail_line 'usage: sessions [--since <hours>] [--folder <path or text>] [--title <text>]'
   exit 1
 }
 
-since=0 folder=""
+since=0 folder="" want_title=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --since)
@@ -38,6 +39,11 @@ while [ "$#" -gt 0 ]; do
     --folder)
       [ "$#" -ge 2 ] && [ -n "${2%/}" ] || usage
       folder=${2%/}
+      shift 2
+      ;;
+    --title)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || usage
+      want_title=$2
       shift 2
       ;;
     *) usage ;;
@@ -61,12 +67,16 @@ export TMPDIR="$SNAP/tmp"
 records=""
 read_any=no
 
-# record <harness> <id> <parent> <role> <status> <last> <folder> <title> <log>
+# record <harness> <id> <parent> <role> <status> <last> <folder> <title> <log>:
+# adds a line of fields split by \x1f. Bash, not jq: a process per session made
+# a 24-hour listing slow.
 record() {
-  records+=$(jq -nc --arg harness "$1" --arg id "$2" --arg parent "$3" --arg role "$4" \
-    --arg status "$5" --arg started "$(log_start "$9")" --arg last "$6" --arg folder "$7" \
-    --arg title "$8" --arg log "$9" \
-    '$ARGS.named')$NL
+  local f line=""
+  for f in "$@"; do
+    f=${f//$'\x1f'/ }
+    line+="${f//$'\n'/ }"$'\x1f'
+  done
+  records+="${line%$'\x1f'}$NL"
 }
 
 # missing_self <harness> <ids>: warns when this session runs in that harness but
@@ -84,7 +94,7 @@ missing_self() {
 
 # claude_subagents <session id> <log>
 claude_subagents() {
-  local f meta id status
+  local f meta id status role desc
   for f in "${2%.jsonl}"/subagents/agent-*.jsonl; do
     [ -f "$f" ] || continue
     meta="${f%.jsonl}.meta.json"
@@ -92,9 +102,10 @@ claude_subagents() {
     if [ "$status" != busy ]; then
       [ "$since" -gt 0 ] && [ "$(mtime_epoch "$f")" -ge "$cutoff" ] || continue
     fi
-    id=$(basename "$f" .jsonl)
-    record claude "${id#agent-}" "$1" "$(jq -r '.agentType // "-"' "$meta" 2> /dev/null)" "$status" \
-      "$(mtime_iso "$f")" - "$(jq -r '.description // ""' "$meta" 2> /dev/null)" "$f"
+    id=${f##*/agent-}
+    IFS=$'\x1f' read -r role desc <<< "$(jq -r '[.agentType // "-", .description // ""] | map(tostring)
+      | join("\u001f") | gsub("\n"; " ")' "$meta" 2> /dev/null)"
+    record claude "${id%.jsonl}" "$1" "${role:--}" "$status" "$(mtime_iso "$f")" - "$desc" "$f"
   done
 }
 
@@ -115,18 +126,23 @@ read_claude() {
 
   [ "$since" -gt 0 ] || return 0
   # Ended sessions: one log per session id, the newest when two folders hold it.
-  # Claude Code sets a replaced log aside as <id>.orphaned-<time>.jsonl.
-  for f in "$CLAUDE_HOME"/projects/*/*.jsonl; do
-    [ -f "$f" ] || continue
-    case "$(basename "$f" .jsonl)" in *.*) continue ;; esac
+  # Claude Code sets a replaced log aside as <id>.orphaned-<time>.jsonl. find
+  # passes only recent logs, a minute over, to the exact check.
+  find -H "$CLAUDE_HOME/projects" -mindepth 2 -maxdepth 2 -type f -name '*.jsonl' ! -name '*.*.jsonl' \
+    -mmin "-$((since * 60 + 1))" 2> /dev/null | while IFS= read -r f; do
     e=$(mtime_epoch "$f")
     [ "$e" -ge "$cutoff" ] || continue
-    printf '%s\t%s\t%s\n' "$(basename "$f" .jsonl)" "$e" "$f"
+    sid=${f##*/}
+    printf '%s\t%s\t%s\n' "${sid%.jsonl}" "$e" "$f"
   done | sort -t "$(printf '\t')" -k2,2nr | awk -F '\t' '!seen[$1]++' > "$SNAP/claude-ended"
   while IFS=$'\t' read -r sid e f; do
     case "$running" in *" $sid "*) continue ;; esac
     folder=$(tail -n 40 "$f" | jq -R -r 'fromjson? | .cwd // empty' 2> /dev/null | tail -n 1)
-    title=$(grep -h '"type":"custom-title"' "$f" 2> /dev/null | tail -n 1 | jq -r '.customTitle // empty' 2> /dev/null)
+    # Claude Code writes the title again as a session goes on, so the last one is
+    # near the end. Reading whole logs made a long window slow.
+    title=$(tail -n 200 "$f" | grep -h '"type":"custom-title"' | tail -n 1)
+    [ -n "$title" ] || title=$(grep -h '"type":"custom-title"' "$f" 2> /dev/null | tail -n 1)
+    title=$(printf '%s' "$title" | jq -r '.customTitle // empty' 2> /dev/null)
     record claude "$sid" - - ended "$(mtime_iso "$f")" "${folder:--}" "$title" "$f"
   done < "$SNAP/claude-ended"
 }
@@ -181,23 +197,33 @@ if [ "$read_any" != yes ]; then
   exit 1
 fi
 
-printf '%s' "$records" | jq -s -r --arg self "$SELF" --arg want "$folder" '
+table=$(printf '%s' "$records" | jq -R -n -r --arg self "$SELF" --arg want "$folder" --arg title "$want_title" '
   def clean: tostring | gsub("[\t\n\r]"; " ");
   def mine: .folder == $self or (.folder | startswith($self + "/"));
   def scratch: (.folder | test("^(/private)?/(var/folders|tmp)/") or test("/\\.[^/]+\\.[A-Za-z0-9]{6}(/|$)"))
     and (if .harness == "claude" then .status == "ended" else .status != "busy" end);
-  def wanted: $want == "" or (if $want | startswith("/") then .folder == $want or (.folder | startswith($want + "/"))
+  def in_folder: $want == "" or (if $want | startswith("/") then .folder == $want or (.folder | startswith($want + "/"))
     else .folder | ascii_downcase | contains($want | ascii_downcase) end);
+  def titled: $title == "" or (.title | ascii_downcase | contains($title | ascii_downcase));
   def below($all; $p): ($all | map(select(.parent == $p)))[] | ., below($all; .id);
-  . as $all
+  [inputs | split("\u001f")
+    | {harness: .[0], id: .[1], parent: .[2], role: .[3], status: .[4], last: .[5], folder: .[6], title: .[7], log: .[8]}]
+  | . as $all
   | (map(select(mine or scratch) | .id, below($all; .id).id)) as $out
   | map(select(.id as $i | $out | index($i) | not)) as $rows
   | ($rows | map(.id)) as $ids
-  | "harness\tid\trole\tstatus\tchildren\tstarted\tlast activity\tfolder\ttitle\tlog",
-  (($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
-    | [below($rows; .id)] as $kids
-    | select(any(., $kids[]; wanted))
-    | ($kids | map(select(.status == "busy")) | length) as $busy
-    | [.harness, .id, .role, .status, "\($kids | length)\(if $busy > 0 then ", \($busy) busy" else "" end)",
-       .started, .last, .folder, .title, .log]
-    | map(clean) | join("\t"))'
+  | ($rows | map(select(.parent == "-" or ((.parent as $p | $ids | index($p)) | not))) | sort_by(.last) | reverse)[]
+  | [below($rows; .id)] as $kids
+  | select(any(., $kids[]; in_folder) and any(., $kids[]; titled))
+  | ($kids | map(select(.status == "busy")) | length) as $busy
+  | [.harness, .id, .role, .status, "\($kids | length)\(if $busy > 0 then ", \($busy) busy" else "" end)",
+     .last, .folder, .title, .log]
+  | map(clean) | join("\u001f")') || exit 1
+
+printf 'harness\tid\trole\tstatus\tchildren\tstarted\tlast activity\tfolder\ttitle\tlog\n'
+[ -n "$table" ] || exit 0
+# Only the rows printed read their log's start.
+while IFS=$'\x1f' read -r harness id role status kids last dir title log; do
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$harness" "$id" "$role" "$status" "$kids" \
+    "$(log_start "$log")" "$last" "$dir" "$title" "$log"
+done <<< "$table"

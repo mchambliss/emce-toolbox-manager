@@ -54,10 +54,11 @@ Offer first to resume an unfinished run: a folder in `<repo>/runs/` whose `notes
 has no `Ended:` line and lists a build on 0.7.1 or later. Leave out one whose
 `watch.lock/pid` names a live process: another manager session has it.
 
-Otherwise run `<repo>/bin/sessions --since 24`. When the project is known, add
-`--folder <its path, or part of it>`, since a harness can cut a long list. It prints
-tab-separated rows, with times in UTC: harness, id, role, status, children, started,
-last activity, folder, title, log.
+Otherwise run `<repo>/bin/sessions --since 24`. A harness can cut a long list, so
+narrow it: add `--folder <its path, or part of it>` when the project is known, and
+`--title <part of a title>`, which ignores case, when the owner names the session.
+It prints tab-separated rows, with times in UTC: harness, id, role, status,
+children, started, last activity, folder, title, log.
 
 - Harness: `claude`, `agy` (Antigravity's desktop app) or `agy-cli` (its CLI).
 - Status: `busy`, `idle`, `waiting` (Claude, blocked on the owner), `ended`
@@ -68,8 +69,11 @@ last activity, folder, title, log.
 A `warn` line means a harness's format may have changed, so the list may be short:
 tell the owner. Show a menu with one entry per build:
 
-- the lead session, its children, and any other session in the same project
-  folder or its worktrees, such as a stream or an outside reviewer;
+- the lead session, its children, and the sessions working on the build beside
+  them, in the project folder or its worktrees: its streams and outside reviewers,
+  active since the lead started. A session there that stopped before then, such as
+  the one that wrote and reviewed a parallel build's spec, did earlier work: leave
+  it out;
 - for each: project, harness, title, status and last activity;
 - running builds first.
 
@@ -96,6 +100,30 @@ build's lead loaded:
 
 If neither shows a version, the build may run a checkout of the plugin, or none: ask
 the owner. If the version is older than 0.7.1, say so and don't watch that build.
+
+### A parallel build's spec
+
+A parallel build's spec is written and reviewed in a design session, which stops
+at approval. The coordinator starts in a new session. `bin/watch` finds the
+sessions that join the build, not earlier ones, so it misses the design session and
+its outside reviewer. When the owner asks you to judge the spec or its review, find
+both and read them, but don't watch them:
+
+1. The coordination doc, `docs/build/coordination.md`, names the spec,
+   `docs/specs/<name>.md`. Its review is in the main checkout's `.toolbox/<name>/`,
+   or `.toolbox/<name>-wave-<n>/` when it covered a wave's cut: take the one whose
+   files predate the coordinator's start. It holds `review-spec.md`, each later
+   round's `review-<n>.md`, and each outside review in `outside-<n>.md`.
+   `outside-<n>.json` names that reviewer's session, as `session_id` (Claude) or
+   `conversation_id` (Antigravity).
+2. Find the commit that marked the spec approved:
+   `git --no-optional-locks -C <main checkout> log --format='%h %cI %s' -- docs/specs/<name>.md`
+3. Run `bin/sessions --folder <project>`, with `--since` reaching back before
+   `review-spec.md` was written. The design session's last activity is at the
+   approval commit, minding the time zones. The outside reviewer's row has the id
+   from step 1, and often no title.
+4. Read their logs with `bin/digest` and `bin/show`. Don't add them to the run's
+   targets.
 
 ## 2. Start the run
 
@@ -194,9 +222,12 @@ To look closer, run `<repo>/bin/digest <log> --from <position>`. Add
 its caps of 25 items a section and 150 lines.
 
 Open log entries only at the positions it names, with
-`<repo>/bin/show <log> <position>...`. It takes ranges too, such as `180-190`, and
-`--full` lifts its caps. Positions count from 1, so an Antigravity entry's
-`step_index` is one less. Don't write your own parsers for the logs.
+`<repo>/bin/show <log> <position>...`. It takes ranges too, such as `180-190`. Its
+output stops at 10 KB, so one large entry, such as a file read, can end a range
+early. To sweep a range, add `--brief`: it cuts each entry short. Then open the
+entries you need alone. `--full` lifts its caps. Positions count from 1, so an
+Antigravity entry's `step_index` is one less. Don't write your own parsers for the
+logs.
 
 ## 5. Judge
 
