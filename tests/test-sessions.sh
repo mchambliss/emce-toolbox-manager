@@ -272,12 +272,14 @@ test_sessions_reads_one_harness_when_the_other_is_missing() {
   assert_exit 0 "$ss_rc"
   assert_eq mt-agy "$(ss_ids)" "Antigravity alone"
 
+  in_scratch || return 1
   rm -rf "$HOME/.gemini"
   fake_claude_session mt-claude /Users/manager-test/project
   ss_sessions
   assert_exit 0 "$ss_rc"
   assert_eq mt-claude "$(ss_ids)" "Claude Code alone"
 
+  in_scratch || return 1
   rm -rf "$CLAUDE_CONFIG_DIR"
   ss_sessions
   assert_exit 1 "$ss_rc"
@@ -287,6 +289,7 @@ test_sessions_reads_one_harness_when_the_other_is_missing() {
 
 test_sessions_reports_an_unreadable_database_and_lists_the_rest() {
   fake_claude_session mt-claude /Users/manager-test/project
+  in_scratch || return 1
   mkdir -p "$HOME/.gemini/antigravity"
   printf 'not a database\n' > "$HOME/.gemini/antigravity/conversation_summaries.db"
 
