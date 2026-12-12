@@ -148,9 +148,11 @@ earlier_build() {
   while IFS= read -r name; do
     case "$name" in "$(basename "$1")" | "$(basename "$1")"-*) return 1 ;; esac
   done <<< "$2"
-  for f in "$1"/*; do
-    [ ! -f "$f" ] || [[ "$(mtime_iso "$f")" < "$started" ]] || return 1
-  done
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [[ "$(mtime_iso "$f")" < "$started" ]] || return 1
+  done <<< "$(find "$1" -type f 2> /dev/null)"
+  return 0
 }
 
 # snap_tree <main checkout>: the tree's worktrees, each with its last commit,
@@ -181,8 +183,8 @@ snap_tree() {
     for d in "$wt"/.toolbox/*; do
       [ -d "$d" ] || continue
       if [ "$wt" = "$main" ] && earlier_build "$d" "$builds"; then continue; fi
-      for f in "$d"/*; do
-        [ -f "$f" ] || continue
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
         rel=${f#"$wt"/.toolbox/}
         dst="$run/evidence/$(basename "$wt")/$rel"
         if ! cmp -s "$f" "$dst"; then
@@ -193,7 +195,7 @@ snap_tree() {
             ids+=$(jq -r '(.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)' "$f" 2> /dev/null)$NL
             ;;
         esac
-      done
+      done <<< "$(find "$d" -type f 2> /dev/null)"
     done
     while IFS= read -r f; do
       [ -n "$f" ] || continue

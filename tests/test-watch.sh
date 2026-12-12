@@ -380,6 +380,55 @@ test_watch_copies_build_files_into_evidence() {
 Task 1: done" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the gone worktree's build"
 }
 
+test_watch_copies_nested_review_folders_and_joins_their_reviewers() {
+  local lead repo wt main_name targets
+  w_clock
+  lead=$(w_lead)
+  claude_user_entry "$(/bin/date -u -r "$(($(/bin/date +%s) - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
+  repo=$(new_repo)
+  main_name=$(basename "$repo")
+  wt="$TEST_TMP/wt1"
+  w_worktree "$repo" "$wt"
+
+  fake_agy_row antigravity-cli mt-agy-spec title="spec reviewer" 'workspace_uris=["file:///Users/manager-test/elsewhere"]'
+  fake_claude_session mt-claude-wave /Users/manager-test/elsewhere "wave reviewer"
+  fake_claude_session mt-claude-old /Users/manager-test/elsewhere "old reviewer"
+
+  mkdir -p "$wt/.toolbox/b1/spec" "$repo/.toolbox/plan-wave-2/spec" \
+    "$repo/.toolbox/main/tree" "$repo/.toolbox/old-spec/spec"
+  printf '# Spec prompt\n' > "$wt/.toolbox/b1/spec/review-spec.md"
+  printf '{"conversation_id":"mt-agy-spec"}\n' > "$wt/.toolbox/b1/spec/outside-1.json"
+  printf '# Wave 2 prompt\n' > "$repo/.toolbox/plan-wave-2/spec/review-spec.md"
+  printf '{"session_id":"mt-claude-wave"}\n' > "$repo/.toolbox/plan-wave-2/spec/outside-1.json"
+  printf '# Old top file\n' > "$repo/.toolbox/main/old-note.md"
+  set_age "$repo/.toolbox/main/old-note.md" 7200
+  printf '# Tree prompt\n' > "$repo/.toolbox/main/tree/review-tree.md"
+  printf '# Earlier spec\n' > "$repo/.toolbox/old-spec/spec/review-spec.md"
+  printf '{"session_id":"mt-claude-old"}\n' > "$repo/.toolbox/old-spec/spec/outside-1.json"
+  set_age "$repo/.toolbox/old-spec/spec/review-spec.md" 7200
+  set_age "$repo/.toolbox/old-spec/spec/outside-1.json" 7200
+
+  w_watch claude:mt-lead "tree:$repo"
+
+  assert_exit 0 "$w_rc"
+  assert_eq "# Spec prompt" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/spec/review-spec.md")" "worktree nested spec prompt"
+  assert_eq "# Wave 2 prompt" "$(cat "$MANAGER/runs/r1/evidence/$main_name/plan-wave-2/spec/review-spec.md")" "main subdir-only spec prompt"
+  assert_eq "# Tree prompt" "$(cat "$MANAGER/runs/r1/evidence/$main_name/main/tree/review-tree.md")" "main nested tree prompt"
+  assert_no_file "$MANAGER/runs/r1/evidence/$main_name/old-spec"
+  targets=$(jq -c '.targets | sort' "$MANAGER/runs/r1/watch.state")
+  assert_contains "$targets" '"agy:mt-agy-spec"' "nested worktree reviewer joined"
+  assert_contains "$targets" '"claude:mt-claude-wave"' "nested main reviewer joined"
+  assert_not_contains "$targets" '"claude:mt-claude-old"' "earlier nested reviewer skipped"
+
+  printf '# Spec prompt v2\n' > "$wt/.toolbox/b1/spec/review-spec.md"
+  printf '# Round 2\n' > "$wt/.toolbox/b1/spec/review-2.md"
+  w_watch --batch 0 --timeout 1
+  git -C "$repo" worktree remove --force "$wt"
+  w_watch --timeout 1
+  assert_eq "# Spec prompt v2" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/spec/review-spec.md")" "updated nested file kept after worktree removal"
+  assert_eq "# Round 2" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/spec/review-2.md")" "new nested file kept after worktree removal"
+}
+
 test_watch_refuses_a_live_lock_and_takes_a_dead_one() {
   local lock="$MANAGER/runs/r1/watch.lock" dead
   w_clock
