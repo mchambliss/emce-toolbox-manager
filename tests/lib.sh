@@ -112,3 +112,118 @@ new_manager() {
   git -C "$1" add bin || return 1
   git -C "$1" commit -q -m "Initial commit" || return 1
 }
+
+REAL_SQLITE3=$(command -v sqlite3)
+AGY_COLUMNS="title agent_name parent_conversation_id status not_fully_idle killed workspace_uris source last_modified_time"
+
+_sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+_under() {
+  case "$1" in */../* | */..) return 1 ;; esac
+  case "$1" in "$2"/?*) return 0 ;; esac
+  return 1
+}
+
+in_scratch() {
+  local tmp=${TEST_TMP:-} home=${HOME:-} config=${CLAUDE_CONFIG_DIR:-}
+  if [ -n "$tmp" ] && _under "$home" "$tmp" && _under "$config" "$tmp"; then
+    return 0
+  fi
+  _fail "refused to write a fake harness file: HOME [$home] and CLAUDE_CONFIG_DIR [$config] must lie under TEST_TMP [$tmp]"
+}
+
+set_age() {
+  local at
+  [ -e "$1" ] || {
+    _fail "set_age: no file $1"
+    return 1
+  }
+  at=$(/bin/date -r "$(($(/bin/date +%s) - $2))" +%Y%m%d%H%M.%S) || return 1
+  touch -t "$at" "$1"
+}
+
+fake_claude_session() {
+  in_scratch || return 1
+  mkdir -p "$CLAUDE_CONFIG_DIR/sessions" || return 1
+  jq -n --arg sid "$1" --arg cwd "$2" --arg name "${3:-}" --arg status "${4:-busy}" \
+    --argjson pid "$TEST_RUNNER_PID" '{pid: $pid, sessionId: $sid, cwd: $cwd, name: $name, status: $status}' \
+    > "$CLAUDE_CONFIG_DIR/sessions/$1.json"
+}
+
+fake_claude_log() {
+  local dir
+  in_scratch || return 1
+  dir="$CLAUDE_CONFIG_DIR/projects/$(printf '%s' "$2" | LC_ALL=C sed 's/[^A-Za-z0-9]/-/g')"
+  mkdir -p "$dir" || return 1
+  printf '%s\n' "$dir/$1.jsonl"
+}
+
+fake_claude_subagent() {
+  local base="${1%.jsonl}/subagents/agent-$2"
+  in_scratch || return 1
+  case "${5:-}" in
+    '' | finished) ;;
+    *)
+      _fail "fake_claude_subagent: [$5] is not \"finished\""
+      return 1
+      ;;
+  esac
+  mkdir -p "${base%/*}" || return 1
+  jq -cn --arg id "$2" --arg text "$4" --arg at "$(/bin/date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+    '{type: "user", isSidechain: true, agentId: $id, message: {role: "user", content: $text}, timestamp: $at}' \
+    > "$base.jsonl" || return 1
+  jq -n --arg type "$3" --arg desc "$4" --arg finished "${5:-}" \
+    '{agentType: $type, description: $desc} + (if $finished == "" then {} else {finished: true} end)' \
+    > "$base.meta.json"
+}
+
+_agy_store() {
+  case "$1" in antigravity | antigravity-cli) return 0 ;; esac
+  _fail "no Antigravity store [$1]: antigravity or antigravity-cli"
+}
+
+fake_agy_row() {
+  local store=$1 id=$2 dir pair col val q="'" sql
+  in_scratch || return 1
+  _agy_store "$store" || return 1
+  shift 2
+  sql="create table if not exists conversation_summaries (conversation_id text primary key, title text,
+    agent_name text, parent_conversation_id text, status text, not_fully_idle numeric, killed numeric,
+    workspace_uris text, source text, last_modified_time datetime);
+  insert or replace into conversation_summaries values ('${id//$q/$q$q}', '', '', '', 'CASCADE_RUN_STATUS_IDLE',
+    0, 0, '[]', '', '$(/bin/date -u '+%Y-%m-%d %H:%M:%S.000000+00:00')');"
+  for pair in "$@"; do
+    col=${pair%%=*}
+    val=${pair#*=}
+    case " $AGY_COLUMNS " in
+      *" $col "*) [ "$col" != "$pair" ] ;;
+      *) false ;;
+    esac || {
+      _fail "fake_agy_row: [$pair] is not <column>=<value> with a column of: $AGY_COLUMNS"
+      return 1
+    }
+    sql+="update conversation_summaries set $col = '${val//$q/$q$q}' where conversation_id = '${id//$q/$q$q}';"
+  done
+  dir="$HOME/.gemini/$store"
+  mkdir -p "$dir" || return 1
+  "$REAL_SQLITE3" "$dir/conversation_summaries.db" "$sql"
+}
+
+fake_agy_log() {
+  local dir
+  in_scratch || return 1
+  _agy_store "$1" || return 1
+  dir="$HOME/.gemini/$1/brain/$2/.system_generated/logs"
+  mkdir -p "$dir" || return 1
+  printf '%s\n' "$dir/transcript_full.jsonl"
+}
+
+spy_sqlite3() {
+  local calls
+  calls=$(_sh_quote "$TEST_TMP/sqlite3.calls")
+  fake_command sqlite3 "printf '%s' \"\$*\" | tr '\\n' ' ' >> $calls
+echo >> $calls
+exec $(_sh_quote "$REAL_SQLITE3") \"\$@\""
+}
