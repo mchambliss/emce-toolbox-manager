@@ -384,12 +384,14 @@ test_watch_report_stops_at_120_lines() {
   assert_eq "  line 200" "$(tail -n 1 "$wakes")" "the end of wakes.md"
 }
 
-# The report's first 4 lines take under 1988 bytes, so 4 lines of 2003 bytes
-# fit in 10000 and a fifth does not.
+# Each new ledger line is 2002 characters, indented by 2, so 2005 bytes or more.
+# The first 4 lines take 3 * <repo path length> + 106 bytes: at most 1980 bytes
+# lets 4 long lines fit in 10000, and a fifth never does.
 test_watch_report_stops_at_10000_bytes() {
   local repo wakes="$MANAGER/runs/r1/wakes.md" long
   w_clock
   repo=$(new_repo)
+  [ $((3 * ${#repo} + 106)) -le 1980 ] || _fail "the repo path is too long for this test's numbers: $repo"
   long=$(printf '%2000s' '' | tr ' ' x)
   w_ledger_report "$repo" 10 "$long"
 
