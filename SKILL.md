@@ -293,9 +293,9 @@ an agent ignored clear text, the cause is the model.
 A tuning item is a finding that meets the bar under "When to change the plugin" in
 `<plugin repo>/AGENTS.md`. Show each part before you call it one:
 
-- **The text:** quote what is wrong, or name the files that should say it and don't.
-  Check `main` too: what it has fixed is no item. If clear text was ignored, name the
-  mechanism that would have stopped it, such as a hook or a script's check.
+- **The text or script:** quote what is wrong, or name the files that should hold it
+  and don't. Check `main` too: what it has fixed is no item. If clear text was ignored,
+  name the mechanism that would have stopped it, such as a hook or a script's check.
 - **Any project:** say how it would happen in a project unlike this one.
 - **Shipped, or in more than one build:** a defect shipped if it was still there after
   the last review. Search the `notes.md` of earlier runs for other builds. Streams of
@@ -382,8 +382,8 @@ commits.
 - Seen in: <harness>, plugin <version>, <project>
 - What happened: <in your own words, with the facts that show it>
 - Cost: <time, tokens, owner's time or quality>
-- Cause: <why the plugin let it happen: the text that is wrong, quoted, or the files
-  that should say it and don't>
+- Cause: <why the plugin let it happen: the text or script that is wrong, quoted, or
+  the files that should hold it and don't>
 - Meets the bar: <how it could happen in any project, and the defect that shipped or
   each build it showed up in>
 - Fix agreed: <the change>
