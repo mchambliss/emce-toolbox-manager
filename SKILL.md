@@ -251,7 +251,7 @@ harnesses. A stream's rules are in `docs/build/coordination.md` in the project, 
 in from `templates/coordination.md`. They override the skill and its steps.
 
 A contract holds only what the plugin thought to ask for. A defect that none names,
-such as task or session names in comments, is a tuning item too.
+such as task or session names in comments, can be a tuning item too.
 
 | Area | Look for |
 |---|---|
@@ -274,8 +274,10 @@ On Antigravity, the plugin's compaction hook adds a step that says
 can come a turn late. If none comes, the hook didn't fire.
 
 Give each finding a cause: plugin text, plugin script, harness, model or project. A
-tuning item is anything a change to the plugin would fix, whatever first caused it.
-Keep findings in `notes.md`:
+tuning item is a finding that meets the bar under "When to change the plugin" in
+`<plugin repo>/AGENTS.md`, whatever first caused it. To tell whether it showed up
+before, search the `notes.md` of earlier runs. Propose no plugin change for any other
+finding: it stays `open`, as evidence if it comes up again. Keep findings in `notes.md`:
 
 ```text
 F<n> [<area>, <cause>] <what happened> — <evidence> — <cost> — <confidence> — <open | raised | agreed | declined>
@@ -301,9 +303,10 @@ At a milestone, first run `<repo>/bin/keep --run <run folder>`. It copies the wa
 logs into `evidence/logs/`, because Claude Code deletes transcripts after 30 days by
 default.
 
-Lead with how the plugin is doing in this build. Then the findings, costliest
+Lead with how the plugin is doing in this build. Then the tuning items, costliest
 first: what happened, the evidence, what it cost, its cause, and how sure you are.
-Mark them `raised`.
+Mark them `raised`. Give any other finding that needs the owner, such as a defect in
+the code, one line.
 
 ## 7. Answer
 
@@ -382,8 +385,8 @@ To end it:
    id in `<run folder>/watch.lock/pid`.
 2. Run `<repo>/bin/keep --run <run folder>`.
 3. Add `Ended: <date>` to `notes.md`.
-4. Tell the owner that the run is over and you've stopped watching, with any finding
-   you haven't raised.
+4. Tell the owner that the run is over and you've stopped watching, with any tuning
+   item you haven't raised.
 
 The owner can still ask questions, agree fixes and ask for the prompt. Watch again
 only when they ask you to.
