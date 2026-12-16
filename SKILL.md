@@ -212,6 +212,12 @@ From 1.1.0, the own reviewer's findings are in `own-<n>.md`, beside `outside-<n>
 Its log ends with only a verdict and that file's path, unless it couldn't write the
 file.
 
+From 1.2.0, one approval covers every wave, so a lead or coordinator starts the next
+wave without the owner, unless its outline or cut still needs their approval. Waves that
+one session builds this way are stacked: they share a worktree, and each has its own
+branch and ledger. An earlier wave's closing report is `report.md`, beside its ledger.
+The owner gets one report, after the last wave.
+
 - **On each wake,** read the report, and add what matters to `notes.md`. Then start
   the watch again, unless the run is over, as section 10 says. Keep a quiet wake
   under five tool calls. Section 6 says when to speak.
@@ -260,7 +266,7 @@ How it should work is in that version's rules, skills, steps, agents and templat
 harnesses. A stream's rules are in `docs/build/coordination.md` in the project, filled
 in from `templates/coordination.md`. They override the skill and its steps.
 
-A spec in waves drops what only landed waves used. Judge a landed wave by the spec as
+A spec in waves drops what only earlier waves used. Judge an earlier wave by the spec as
 it was when the wave was built, at the commit on its ledger's first `Group` line:
 `git --no-optional-locks -C <main checkout> show <commit>:<file>`.
 
@@ -316,9 +322,9 @@ Speak unprompted only at a milestone:
 
 - a `Finished:` ledger line;
 - a spec handed to the owner for approval;
-- a wave paused: every stream has merged, and the coordinator waits for the owner. A
-  `checkpoint` event alone isn't a pause, since checkpoints are written all through
-  a wave;
+- a parallel wave landed: every stream has merged, and the coordinator has told the
+  owner. Before 1.2.0 it then waits for them. A `checkpoint` event alone doesn't mean
+  this, since checkpoints are written all through a wave;
 - a watched lead that ended, or waits for the owner. It waits when it shows
   `waiting`, or shows `idle` and the digest's `last` line asks the owner something;
 - the end of the run.
@@ -396,13 +402,16 @@ End the run yourself when every build in it is over, or sooner on the owner's wo
 A build is over when all of these are true:
 
 - **It finished.** Its ledger has a `Finished:` line. In a parallel build, every
-  stream's does, and no wave is left. A session that keeps no ledger has told the
-  owner that its work is done.
+  stream's does, and no wave is left. In stacked waves, the last wave's does: an
+  earlier one's comes just after the next wave starts. A session that keeps no ledger
+  has told the owner that its work is done.
 - **It landed.** Its branch is merged into the base branch, or the owner chose to
-  keep it unmerged. Work done on the base branch itself has nothing to merge.
+  keep it unmerged. Stacked waves land together, as the last wave's branch. Their base
+  branch is the `Base:` of the first wave's ledger, since a later one names the wave
+  before it. Work done on the base branch itself has nothing to merge.
 - **Its lead stopped.** It is `idle` or `ended`, with nothing left to do. A lead goes
-  on when, for example, the owner approved the next wave. An offer the owner hasn't
-  taken up, such as to push, isn't work left.
+  on when, for example, the next wave is approved. An offer the owner hasn't taken up,
+  such as to push, isn't work left.
 
 Once a worktree is `gone`, its ledger is in `evidence/`. A merge by hand may cause no
 event. This lists a branch that is merged and not yet deleted:
