@@ -208,6 +208,44 @@ $(tab_join joined claude:mt-wt "status busy, 0 children, no log")" "$(w_events)"
     "$(jq -c '.targets | sort' "$MANAGER/runs/r1/watch.state")" "saved targets"
 }
 
+test_watch_joins_a_claude_reviewer_whose_review_json_is_an_array() {
+  local repo
+  w_clock
+  repo=$(new_repo)
+  w_watch "tree:$repo"
+
+  fake_claude_session mt-rev /Users/manager-test/elsewhere "a reviewer"
+  mkdir -p "$repo/.toolbox/b1"
+  printf '%s\n' '[{"type":"system","subtype":"init","session_id":"mt-rev"},{"type":"assistant","session_id":"mt-rev"},{"type":"result","is_error":false,"session_id":"mt-rev","result":"Verdict: approved"}]' \
+    > "$repo/.toolbox/b1/outside-1.json"
+  w_watch --batch 0 --timeout 1
+
+  assert_eq "$(tab_join joined claude:mt-rev "status busy, 0 children, no log")" "$(w_events)" "events"
+  assert_eq "[\"claude:mt-rev\",\"tree:$repo\"]" \
+    "$(jq -c '.targets | sort' "$MANAGER/runs/r1/watch.state")" "saved targets"
+}
+
+test_watch_ignores_a_worktree_inside_a_toolbox_folder() {
+  local repo wt
+  w_clock
+  repo=$(new_repo)
+  wt="$TEST_TMP/wt1"
+  w_worktree "$repo" "$wt"
+  mkdir -p "$wt/.toolbox/b1"
+  printf '# Ledger\n' > "$wt/.toolbox/b1/progress.md"
+  w_watch "tree:$repo"
+
+  git -C "$wt" worktree add -q --detach .toolbox/base HEAD 2> /dev/null || _fail "cannot add the scratch worktree"
+  printf 'SECRET=1\n' > "$wt/.toolbox/base/.env"
+  w_watch --batch 0 --timeout 1
+  assert_eq timeout "$w_out" "report while the scratch worktree is there"
+  assert_no_file "$MANAGER/runs/r1/evidence/wt1/base"
+
+  git -C "$wt" worktree remove --force .toolbox/base
+  w_watch --timeout 1
+  assert_eq timeout "$w_out" "report once the scratch worktree is removed"
+}
+
 test_watch_batches_events_and_sums_them() {
   local lead
   w_clock
@@ -362,12 +400,17 @@ test_watch_copies_build_files_into_evidence() {
   printf '# Ledger old\n' > "$repo/.toolbox/old/progress.md"
   set_age "$repo/.toolbox/old/progress.md" 7200
   printf '# Ledger now\n' > "$repo/.toolbox/now/progress.md"
+  printf 'FAIL test_a\n' > "$wt/.toolbox/checks.log"
+  printf 'FAIL test_old\n' > "$repo/.toolbox/checks.log"
+  set_age "$repo/.toolbox/checks.log" 7200
 
   w_watch claude:mt-lead "tree:$repo"
 
   assert_eq "# Ledger b1" "$(cat "$MANAGER/runs/r1/evidence/wt1/b1/progress.md")" "the worktree's build"
   assert_eq "# Ledger now" "$(cat "$MANAGER/runs/r1/evidence/$main_name/now/progress.md")" "the main checkout's build"
   assert_no_file "$MANAGER/runs/r1/evidence/$main_name/old"
+  assert_eq "FAIL test_a" "$(cat "$MANAGER/runs/r1/evidence/wt1/checks.log")" "the worktree's full check log"
+  assert_no_file "$MANAGER/runs/r1/evidence/$main_name/checks.log"
 
   printf 'Task 1: done\n' >> "$wt/.toolbox/b1/progress.md"
   w_watch --batch 0 --timeout 1

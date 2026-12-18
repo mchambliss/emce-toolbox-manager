@@ -159,10 +159,13 @@ earlier_build() {
 # ledger lengths, ledgers with a Finished: line, files under docs/, and the
 # reviewer ids in its ledger folders. Copies changed .toolbox files into
 # evidence/ on the way. Skips an earlier build's folder in the main checkout,
-# its files and reviewers both. Fails when git lists no worktree.
+# its files and reviewers both. A worktree in a .toolbox folder, such as the
+# one the full check makes, is scratch: no target and no evidence. Fails when
+# git lists no worktree.
 snap_tree() {
   local path=$1 wt wts main builds="" json="" head ledgers finished docs ids d f rel dst
-  wts=$(git --no-optional-locks -C "$path" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p')
+  wts=$(git --no-optional-locks -C "$path" worktree list --porcelain 2> /dev/null | sed -n 's/^worktree //p' |
+    grep -v '/\.toolbox/')
   [ -n "$wts" ] || return 1
   main=${wts%%"$NL"*}
   while IFS= read -r wt; do
@@ -181,7 +184,7 @@ snap_tree() {
       ! grep -q '^Finished:' "$f" 2> /dev/null || finished+="${f#"$wt"/}"$NL
     done
     for d in "$wt"/.toolbox/*; do
-      [ -d "$d" ] || continue
+      [ -e "$d" ] && [ ! -e "$d/.git" ] || continue
       if [ "$wt" = "$main" ] && earlier_build "$d" "$builds"; then continue; fi
       while IFS= read -r f; do
         [ -n "$f" ] || continue
@@ -192,7 +195,8 @@ snap_tree() {
         fi
         case "$(basename "$f")" in
           outside-*.json)
-            ids+=$(jq -r '(.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)' "$f" 2> /dev/null)$NL
+            ids+=$(jq -r '[[.] | flatten(1)[] | objects
+              | (.session_id | strings | "claude:" + .), (.conversation_id | strings | "agy:" + .)] | unique[]' "$f" 2> /dev/null)$NL
             ;;
         esac
       done <<< "$(find "$d" -type f 2> /dev/null)"
