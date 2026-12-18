@@ -121,7 +121,8 @@ both and read them, but don't watch them:
    outside review in `outside-<n>.md`, each of the own reviewer's in `own-<n>.md`
    (from 1.1.0), and any optional Codex review in `codex-<n>.md` and `codex-<n>.log`.
    `outside-<n>.json` names the outside reviewer's session, as `session_id` (Claude) or
-   `conversation_id` (Antigravity).
+   `conversation_id` (Antigravity). From 1.2.1, Claude's file is an array of its
+   messages, each with the `session_id`.
 2. Find the commit that marked the spec approved:
    `git --no-optional-locks -C <main checkout> log --format='%h %cI %s' -- docs/specs/<name>.md`
 3. Run `bin/sessions --folder <project>`, with `--since` reaching back before
@@ -205,8 +206,10 @@ children's, and says how many lines more are in `wakes.md`.
 
 The watch keeps its own state, so later watches need only `--run`. It copies each
 build's `.toolbox/` files into `evidence/`, but not those earlier builds left in the
-main checkout. From then on it also watches sessions that join a build, such as
-outside reviewers and Claude streams.
+main checkout. From 1.2.2 they include the full check's log, `checks.log`, which each
+run of the check replaces. The scratch worktree the check makes in `.toolbox/base` is
+neither copied nor reported. From then on the watch also watches sessions that join a
+build, such as outside reviewers and Claude streams.
 
 From 1.1.0, the own reviewer's findings are in `own-<n>.md`, beside `outside-<n>.md`.
 Its log ends with only a verdict and that file's path, unless it couldn't write the
@@ -266,8 +269,10 @@ How it should work is in that version's rules, skills, steps, agents and templat
 harnesses. A stream's rules are in `docs/build/coordination.md` in the project, filled
 in from `templates/coordination.md`. They override the skill and its steps.
 
-A spec in waves drops what only earlier waves used. Judge an earlier wave by the spec as
-it was when the wave was built, at the commit on its ledger's first `Group` line:
+A spec in waves drops what only landed waves used. From 1.2.2, stacked waves land
+together. In 1.2.0 and 1.2.1, a wave landed once the next was stacked on it. Judge an
+earlier wave by the spec as it was when the wave was built, at the commit on its
+ledger's first `Group` line:
 `git --no-optional-locks -C <main checkout> show <commit>:<file>`.
 
 A contract holds only what the plugin thought to ask for. A defect that none names,
