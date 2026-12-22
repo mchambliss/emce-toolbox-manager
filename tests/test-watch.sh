@@ -375,7 +375,7 @@ w_index_times() {
   local dir index
   for dir in "$@"; do
     index="$(git -C "$dir" rev-parse --absolute-git-dir)/index"
-    stat -f %Fm "$index" || _fail "cannot read the time of $index"
+    stat -c %.9Y "$index" 2> /dev/null || stat -f %Fm "$index" || _fail "cannot read the time of $index"
   done
 }
 
@@ -390,7 +390,7 @@ test_watch_copies_build_files_into_evidence() {
   local lead repo wt main_name
   w_clock
   lead=$(w_lead)
-  claude_user_entry "$(/bin/date -u -r "$(($(/bin/date +%s) - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
+  claude_user_entry "$(date_at "$(($(/bin/date +%s) - 3600))" -u +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
   repo=$(new_repo)
   main_name=$(basename "$repo")
   wt="$TEST_TMP/wt1"
@@ -427,7 +427,7 @@ test_watch_copies_nested_review_folders_and_joins_their_reviewers() {
   local lead repo wt main_name targets
   w_clock
   lead=$(w_lead)
-  claude_user_entry "$(/bin/date -u -r "$(($(/bin/date +%s) - 3600))" +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
+  claude_user_entry "$(date_at "$(($(/bin/date +%s) - 3600))" -u +%Y-%m-%dT%H:%M:%S.000Z)" /Users/manager-test/project > "$lead"
   repo=$(new_repo)
   main_name=$(basename "$repo")
   wt="$TEST_TMP/wt1"

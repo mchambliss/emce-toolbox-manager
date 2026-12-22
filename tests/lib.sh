@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Helpers for the tests, sourced by tests/manager.test.sh. They run on macOS
-# bash 3.2 under `set -u`.
+# bash 3.2 and on Linux, under `set -u`.
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 TESTS_DIR="$REPO_ROOT/tests"
@@ -140,13 +140,20 @@ in_scratch() {
   _fail "refused to write a fake harness file: HOME [$home] and CLAUDE_CONFIG_DIR [$config] must lie under TEST_TMP [$tmp]"
 }
 
+# date_at <epoch> <date argument>...: BSD date takes the epoch with -r, GNU with -d.
+date_at() {
+  local epoch=$1
+  shift
+  /bin/date -r "$epoch" "$@" 2> /dev/null || /bin/date -d "@$epoch" "$@"
+}
+
 set_age() {
   local at
   [ -e "$1" ] || {
     _fail "set_age: no file $1"
     return 1
   }
-  at=$(/bin/date -r "$(($(/bin/date +%s) - $2))" +%Y%m%d%H%M.%S) || return 1
+  at=$(date_at "$(($(/bin/date +%s) - $2))" +%Y%m%d%H%M.%S) || return 1
   touch -t "$at" "$1"
 }
 
